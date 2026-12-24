@@ -57,6 +57,17 @@ Neither the client nor the server says where the remaining gifts are. The only w
 
 A gift has no id the client can see, so two places count as the same gift when they are within about 12 yards (or 0.4 on the zone map when world coordinates are missing). A place is where the player stood, not the gift's exact spot. Gifts you found before Ebonkit was watching show as a number without a place, and such a gift can still appear as "not taken" when somebody shares it. The list is kept for the account. Nothing is sent to the server's own interface.
 
+### Search, mark as taken, sharing that repairs itself
+
+- The search box narrows the list to places whose zone, subzone or player name has what you type. Escape clears it.
+- Click a gift that is not taken to mark it as taken (for gifts you opened before Ebonkit kept track); click a marked one to put it back. On the arrow: shift-right-click.
+- A list that arrives short is asked for again once, by itself. A find is told twice on the channel, and every quarter of an hour Ebonkit asks the channel whether somebody knows more places than you do.
+- `/ebonkit frostveil status` shows what the sharing sent and received this session.
+
+### Update notice
+
+An addon cannot reach a website, so Ebonkit learns of updates from other players: its version rides on messages it sends anyway (the channel question and the end of a shared list). When somebody has a newer one you get a single chat line per session. `/ebonkit updates` switches it off.
+
 ### The arrow
 
 An arrow floats on screen and points to the nearest gift you have not taken, with its name and distance. It follows the camera: it points from where it sits to where the gift is on your screen, turns green once the gift is in view, and a gift in view also gets a small marker on the spot. Within 20 yards it says "about here". It appears only when such a gift is known on the continent you are on (inside an instance: in that instance). Drag it to move it, right-click it to pass over a gift until your next login. `/ebonkit arrow` or the options switch it off, `/ebonkit arrow reset` puts it back in place. It needs the position and screen functions of the Project Ebonhold client; without the screen one it turns with your character instead.

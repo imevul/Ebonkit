@@ -180,7 +180,7 @@ local function OnEnter(self)
         GameTooltip:AddLine("Told by " .. (target.from or "?") .. ". It is where they stood when they opened it.", 0.6, 0.6, 0.6, true)
     end
     GameTooltip:AddLine("It points to where the gift is on your screen. Green: the gift is in view, and marked.", 0.6, 0.6, 0.6, true)
-    GameTooltip:AddLine("Drag to move. Right-click: pass over this one until you log in again.", 0.5, 0.5, 0.5, true)
+    GameTooltip:AddLine("Drag to move. Right-click: pass over this one until you log in again. Shift-right-click: mark it as taken.", 0.5, 0.5, 0.5, true)
     GameTooltip:Show()
 end
 
@@ -200,7 +200,11 @@ local function Create()
         DB().arrowPos = { point, relPoint, x, y }
     end)
     frame:SetScript("OnClick", function()
-        if target then skipped[target] = true end
+        if target and IsShiftKeyDown() and ns.Frostveil then
+            ns.Frostveil.MarkTaken(target)   -- opened before Ebonkit kept track
+        elseif target then
+            skipped[target] = true
+        end
         sincePick = PICK_EVERY
     end)
     frame:SetScript("OnEnter", OnEnter)

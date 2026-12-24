@@ -38,12 +38,16 @@ local SAME_YARDS, SAME_MAP = 12, 0.4
 local PREFIX = "EbonkitFV1"      -- addon message prefix; the 1 is the format's version
 local MESSAGE_BYTES = 230        -- an addon message carries 255 bytes, prefix included
 local SEND_EVERY = 0.25          -- seconds between two messages: four a second at most
+local RESEND_EVERY = 0.6         -- ... for a list that is asked for a second time
+local RESEND_WINDOW = 300        -- seconds a list can be asked for again
+local REPEAT_FIND = 12           -- seconds until a find is told on the channel a second time
+local ASK_EVERY = 900            -- seconds between two "who knows more than I do?" on the channel
 local GROUP_SHARE_WAIT = 120     -- seconds between two whole lists sent to the party
 local KNOWN_LIMIT = 3000         -- places kept from other players
 local PENDING_LIMIT = 3000
 
-local WIDTH, HEIGHT, ROW_HEIGHT, ROWS = 470, 432, 18, 15
-local LIST_TOP = -138
+local WIDTH, HEIGHT, ROW_HEIGHT, ROWS = 470, 556, 18, 21
+local LIST_TOP = -162
 local GIFT_ICON = "Interface\\Icons\\INV_Holiday_Christmas_Present_01"
 local PRESENT_ICON = "Interface\\Icons\\INV_Holiday_Christmas_Present_02"
 local FILTERS = {
@@ -58,6 +62,7 @@ local rows, shown, collapsed = {}, {}, {}
 -- wanted: the player opened it and has not closed it. A hide the player did not ask for, close to
 -- a change of zone, is undone.
 local wanted, hiddenAt, zonedAt = false, nil, nil
+local search = ""   -- what is typed in the search box, lower case
 
 local function DB()
     return ns.db and ns.db.frostveil
@@ -143,6 +148,34 @@ end
 
 local Refresh, ShareFind
 
+-- A gift somebody told of that the player took before Ebonkit was watching: moved to the taken
+-- ones by hand, and back the same way.
+function M.MarkTaken(place)
+    local db = DB()
+    for i, k in ipairs(db.known) do
+        if k == place then
+            table.remove(db.known, i)
+            table.insert(db.gifts, { t = time(), z = k.z, s = k.s, m = k.m, x = k.x, y = k.y,
+                wx = k.wx, wy = k.wy, wz = k.wz, from = k.from, marked = true })
+            if Refresh then Refresh() end
+            return true
+        end
+    end
+end
+
+function M.UnmarkTaken(gift)
+    local db = DB()
+    for i, g in ipairs(db.gifts) do
+        if g == gift and g.marked then
+            table.remove(db.gifts, i)
+            table.insert(db.known, { t = g.t, z = g.z, s = g.s, m = g.m, x = g.x, y = g.y,
+                wx = g.wx, wy = g.wy, wz = g.wz, from = g.from })
+            if Refresh then Refresh() end
+            return true
+        end
+    end
+end
+
 function M.OnMessage(message)
     local db = DB()
     if not db then return end
@@ -161,6 +194,9 @@ function M.OnMessage(message)
         -- it is taken now: no longer one of the places others told of
         for i = #db.known, 1, -1 do
             if M.Same(gift, db.known[i]) then table.remove(db.known, i) end
+        end
+        for i = #db.gifts, 1, -1 do
+            if db.gifts[i].marked and M.Same(gift, db.gifts[i]) then table.remove(db.gifts, i) end
         end
         table.insert(db.gifts, gift)
         if ShareFind then ShareFind(gift) end
@@ -221,6 +257,37 @@ local function ChannelId()
     return (type(id) == "number" and id > 0) and id or nil
 end
 
+-- What went out and came in this session, for /ebonkit frostveil status.
+local stats = { sent = {}, got = {}, lists = {} }
+local function Count(side, key)
+    stats[side][key] = (stats[side][key] or 0) + 1
+end
+
+-- The update notice. An addon cannot ask a website, so the version rides on two messages that
+-- are sent anyway ("Q~count~version" on the channel, "E~count~version" at the end of a list):
+-- whoever hears a newer one than their own is told so, once per session.
+local VERSION = GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version") or "0"
+local noticed = false
+
+-- true when version a is newer than b ("1.10.0" is newer than "1.9.2")
+function M.Newer(a, b)
+    local x, y = {}, {}
+    for n in tostring(a):gmatch("%d+") do x[#x + 1] = tonumber(n) end
+    for n in tostring(b):gmatch("%d+") do y[#y + 1] = tonumber(n) end
+    for i = 1, math.max(#x, #y) do
+        local p, q = x[i] or 0, y[i] or 0
+        if p ~= q then return p > q end
+    end
+    return false
+end
+
+local function SeenVersion(theirs)
+    if noticed or not theirs or not theirs:find("^%d+%.%d+[%.%d]*$") or #theirs > 12 then return end
+    if DB().updates == false or not M.Newer(theirs, VERSION) then return end
+    noticed = true
+    ns.Print("a newer Ebonkit is out: |cffffd100" .. theirs .. "|r (you have " .. VERSION .. "). Get it at |cff66bbffgithub.com/imevul/Ebonkit|r")
+end
+
 local queue, sending = {}, false
 local function Pump()
     local item = table.remove(queue, 1)
@@ -232,15 +299,22 @@ local function Pump()
     local gone = (item.channel == "PARTY" and GetNumPartyMembers() == 0) or (item.channel == "RAID" and GetNumRaidMembers() == 0)
     if item.channel == "CHANNEL" then
         local id = ChannelId()
-        if id then SendChatMessage(item.text, "CHANNEL", nil, id) end
+        if id then
+            SendChatMessage(item.text, "CHANNEL", nil, id)
+            Count("sent", "CHANNEL " .. item.text:sub(#TAG + 1, #TAG + 1))
+        else
+            Count("sent", "CHANNEL not joined")
+        end
     elseif not gone then
         SendAddonMessage(PREFIX, item.text, item.channel, item.target)
+        Count("sent", item.channel .. " " .. item.text:sub(1, 1))
     end
-    ns.After(SEND_EVERY, Pump)
+    ns.After(item.wait or SEND_EVERY, Pump)
 end
 
-local function Send(text, channel, target)
-    queue[#queue + 1] = { text = text, channel = channel, target = target }
+-- wait: seconds before the next message goes (a list asked for again is sent slower)
+local function Send(text, channel, target, wait)
+    queue[#queue + 1] = { text = text, channel = channel, target = target, wait = wait }
     if not sending then
         sending = true
         ns.After(SEND_EVERY, Pump)
@@ -257,19 +331,22 @@ local function Places()
 end
 
 -- Sends the whole list. Returns the number of places sent.
-function M.Share(channel, target)
+-- wait: seconds between its messages, for a list that did not arrive whole the first time.
+local sharedWith, sharedGroupAt = {}, nil   -- who got a list lately: they may ask for it again
+function M.Share(channel, target, wait)
     local list = Places()
     local text = "G"
     for _, place in ipairs(list) do
         local piece = Encode(place)
         if #text + 1 + #piece > MESSAGE_BYTES then
-            Send(text, channel, target)
+            Send(text, channel, target, wait)
             text = "G"
         end
         text = text .. "^" .. piece
     end
-    if text ~= "G" then Send(text, channel, target) end
-    Send("E~" .. #list, channel, target)
+    if text ~= "G" then Send(text, channel, target, wait) end
+    Send("E~" .. #list .. "~" .. VERSION, channel, target, wait)
+    if channel == "WHISPER" then sharedWith[target:lower()] = GetTime() else sharedGroupAt = GetTime() end
     return #list
 end
 
@@ -284,7 +361,34 @@ ShareFind = function(gift)
     local text = "F^" .. Encode(gift)
     local channel = db.auto and GroupChannel()
     if channel then Send(text, channel) end
-    if db.channel and ChannelId() then Send(TAG .. text, "CHANNEL") end
+    if db.channel and ChannelId() then
+        Send(TAG .. text, "CHANNEL")
+        -- chat lines get lost now and then: once more a little later (a place known already is ignored)
+        ns.After(REPEAT_FIND, function()
+            if DB().channel and ChannelId() then Send(TAG .. text, "CHANNEL") end
+        end)
+    end
+end
+
+-- /ebonkit frostveil status: what the sharing did this session.
+function ns.FrostveilStatus()
+    local db = DB()
+    local function List(t)
+        local keys, parts = {}, {}
+        for key in pairs(t) do keys[#keys + 1] = key end
+        table.sort(keys)
+        for _, key in ipairs(keys) do parts[#parts + 1] = key .. " x" .. t[key] end
+        return #parts > 0 and table.concat(parts, ", ") or "nothing"
+    end
+    ns.Print("Frostveil sharing - places: " .. #db.gifts .. " taken, " .. #db.known .. " not taken. Channel: "
+        .. (db.channel and (ChannelId() and ("joined as " .. ChannelId()) or "on, not joined") or "off")
+        .. ". Group sharing: " .. (db.auto and "on" or "off") .. ".")
+    ns.Print("  sent: " .. List(stats.sent))
+    ns.Print("  received: " .. List(stats.got))
+    local lists = {}
+    for i = math.max(1, #stats.lists - 5), #stats.lists do lists[#lists + 1] = stats.lists[i] end
+    ns.Print("  lists (arrived/announced): " .. (#lists > 0 and table.concat(lists, ", ") or "none"))
+    ns.Print("  F = one find, G = part of a list, E = end of a list, Q = question, A = answer, R = asked again.")
 end
 
 -- /ebonkit share <name>, the window's Share button. No name: the targeted player.
@@ -315,9 +419,11 @@ end
 -- Receiving. A group shares on purpose, so its messages are taken as they come. A whisper from
 -- anybody else waits until the player has said yes to that sender (once per session).
 local trusted, waiting, tally = {}, {}, {}
+local askedAgain, resent = {}, {}
 
 local function Take(sender, text)
     local kind = text:sub(1, 1)
+    Count("got", kind)
     if kind == "F" then
         -- one gift somebody just opened
         local place = Decode(text:sub(3))
@@ -340,10 +446,33 @@ local function Take(sender, text)
             end
         end
     elseif kind == "E" then
-        local t = tally[sender]
+        local t = tally[sender] or { got = 0, new = 0 }
         tally[sender] = nil
-        if t and t.got > 0 then
-            ns.Print("|cffffd100" .. sender .. "|r shared " .. t.got .. " Frostveil Gift place(s): " .. t.new .. " new to you.")
+        local declared = tonumber(text:match("^E~(%d+)")) or t.got
+        SeenVersion(text:match("^E~%d+~([%d%.]+)$"))
+        stats.lists[#stats.lists + 1] = sender .. " " .. t.got .. "/" .. declared
+        if t.got > 0 or declared > 0 then
+            local line = "|cffffd100" .. sender .. "|r shared " .. declared .. " Frostveil Gift place(s): " .. t.new .. " new to you."
+            if t.got < declared then
+                line = line .. " Only " .. t.got .. " arrived"
+                if not askedAgain[sender] or GetTime() - askedAgain[sender] > RESEND_WINDOW then
+                    -- ask for it once more; the answer comes by whisper and needs no asking
+                    askedAgain[sender] = GetTime()
+                    trusted[sender] = true
+                    Send("R", "WHISPER", sender)
+                    line = line .. ": asking for the list again."
+                else
+                    line = line .. " this time too."
+                end
+            end
+            ns.Print(line)
+        end
+    elseif kind == "R" then
+        -- somebody did not get the whole list: once more, slower, to them alone
+        local at = sharedWith[sender:lower()] or sharedGroupAt
+        if at and GetTime() - at < RESEND_WINDOW and (not resent[sender] or GetTime() - resent[sender] > 60) then
+            resent[sender] = GetTime()
+            M.Share("WHISPER", sender, RESEND_EVERY)
         end
     end
     if Refresh then Refresh() end
@@ -372,7 +501,7 @@ function M.OnAddonMessage(prefix, text, channel, sender)
     if channel == "PARTY" or channel == "RAID" then
         Take(sender, text)
     elseif channel == "WHISPER" then
-        if trusted[sender] then
+        if text == "R" or trusted[sender] then
             Take(sender, text)
         elseif trusted[sender] == nil then
             local list = waiting[sender]
@@ -397,12 +526,18 @@ function M.OnChannel(message, sender, _, _, _, _, _, _, name)
     local db = DB()
     if not (db and db.channel) or type(sender) ~= "string" or sender == UnitName("player") then return end
     local text = type(message) == "string" and message:match(TAG .. "(.*)$")   -- the server puts the Torment in front
-    if not text then return end
+    if not text then
+        Count("got", "CHANNEL unreadable")   -- a line of another language reads as gibberish
+        return
+    end
     local kind = text:sub(1, 1)
     if kind == "F" then
         Take(sender, text)
     elseif kind == "Q" then
-        if #Places() == 0 or answering[sender] or (lastAnswer and GetTime() - lastAnswer < 30) then return end
+        -- "Q~count": only somebody who knows more places than the asker has something to give
+        local theirs = tonumber(text:match("^Q~(%d+)")) or 0
+        SeenVersion(text:match("^Q~%d+~([%d%.]+)$"))
+        if #Places() <= theirs or answering[sender] or (lastAnswer and GetTime() - lastAnswer < 30) then return end
         answering[sender] = true
         ns.After(2 + math.random() * 10, function()
             if not answering[sender] then return end   -- somebody else answered
@@ -416,25 +551,34 @@ function M.OnChannel(message, sender, _, _, _, _, _, _, name)
         local who = text:match("^A~(.+)$")
         if who == UnitName("player") then
             -- the answer to my own question: that list needs no asking
-            if asked and GetTime() - asked < 120 then trusted[sender] = true end
+            if asked and GetTime() - asked < 300 then trusted[sender] = true end
         elseif who then
             answering[who] = nil
         end
     end
 end
 
--- Joins or leaves the channel to match the setting, and asks for a list once per session.
+-- "Who knows more than I do?", a few seconds after joining and then every quarter of an hour:
+-- finds told on the channel get lost now and then, and this catches up on them.
+local asking = false
+local function Ask()
+    if not (DB().channel and ChannelId()) then
+        asking = false
+        return
+    end
+    asked = GetTime()
+    Send(TAG .. "Q~" .. #Places() .. "~" .. VERSION, "CHANNEL")
+    ns.After(ASK_EVERY, Ask)
+end
+
+-- Joins or leaves the channel to match the setting.
 local function EnsureChannel()
     if not ready then return end
     if DB().channel then
         if not ChannelId() then JoinChannelByName(CHANNEL) end
-        if not asked then
-            ns.After(5, function()
-                if DB().channel and ChannelId() and not asked then
-                    asked = GetTime()
-                    Send(TAG .. "Q", "CHANNEL")
-                end
-            end)
+        if not asking then
+            asking = true
+            ns.After(5, Ask)
         end
     elseif ChannelId() then
         LeaveChannelByName(CHANNEL)
@@ -527,6 +671,12 @@ local function Build()
     local db = DB()
     if not db then return end
     local filter = db.filter
+    -- the search box: a place stays when its zone, its subzone or who told of it has the text
+    local function Wanted(p)
+        if search == "" then return true end
+        local text = ((p.z or "") .. " " .. (p.s or "") .. " " .. (p.from or p.c or "")):lower()
+        return text:find(search, 1, true) ~= nil
+    end
     local zones, order = {}, {}
     local function Zone(name)
         local z = zones[name]
@@ -539,19 +689,25 @@ local function Build()
     end
     if filter ~= "open" then
         for _, g in ipairs(db.gifts) do
-            local z = Zone(g.z or UNKNOWN)
-            z.gifts[#z.gifts + 1] = g
+            if Wanted(g) then
+                local z = Zone(g.z or UNKNOWN)
+                z.gifts[#z.gifts + 1] = g
+            end
         end
         for _, spot in pairs(db.presents) do
-            local z = Zone(spot.z or UNKNOWN)
-            z.spots[#z.spots + 1] = spot
-            z.presents = z.presents + (tonumber(spot.n) or 0)
+            if Wanted(spot) then
+                local z = Zone(spot.z or UNKNOWN)
+                z.spots[#z.spots + 1] = spot
+                z.presents = z.presents + (tonumber(spot.n) or 0)
+            end
         end
     end
     if filter ~= "taken" then
         for _, k in ipairs(db.known) do
-            local z = Zone(k.z or UNKNOWN)
-            z.open[#z.open + 1] = k
+            if Wanted(k) then
+                local z = Zone(k.z or UNKNOWN)
+                z.open[#z.open + 1] = k
+            end
         end
     end
     local here = GetRealZoneText and GetRealZoneText() or ""
@@ -576,7 +732,7 @@ local function Build()
         end
     end
     -- gifts the server counts that were found before this list existed (or on another computer)
-    if filter ~= "open" then
+    if filter ~= "open" and search == "" then
         local found = M.Gifts()
         local missing = (found or 0) - #db.gifts
         if missing > 0 then shown[#shown + 1] = { untracked = missing } end
@@ -601,15 +757,21 @@ local function RowTooltip(self)
         local g = e.gift
         GameTooltip:SetText("Frostveil Gift" .. (g.n and (" #" .. g.n) or "") .. " - taken", 1, 1, 1)
         PlaceLines(g)
-        GameTooltip:AddLine("Opened " .. When(g.t) .. (g.c and (" by " .. g.c) or ""), 0.6, 0.6, 0.6)
-        GameTooltip:AddLine("The place is where you stood when the server said so.", 0.5, 0.5, 0.5, true)
+        if g.marked then
+            GameTooltip:AddLine("Marked as taken by you, " .. When(g.t) .. ". Told by " .. (g.from or "?") .. ".", 0.6, 0.6, 0.6, true)
+            GameTooltip:AddLine("Click to put it back with the ones not taken.", 0.5, 0.5, 0.5)
+        else
+            GameTooltip:AddLine("Opened " .. When(g.t) .. (g.c and (" by " .. g.c) or ""), 0.6, 0.6, 0.6)
+            GameTooltip:AddLine("The place is where you stood when the server said so.", 0.5, 0.5, 0.5, true)
+        end
     elseif e.open then
         local k = e.open
         GameTooltip:SetText("Frostveil Gift - not taken", 1, 0.6, 0.2)
         PlaceLines(k)
         GameTooltip:AddLine("Told by " .. (k.from or "?") .. ", " .. When(k.t), 0.6, 0.6, 0.6)
         GameTooltip:AddLine("It is where they stood when they opened it. Opening it yourself moves it to the taken ones.", 0.5, 0.5, 0.5, true)
-        GameTooltip:AddLine("Right-click to forget this place.", 0.5, 0.5, 0.5)
+        GameTooltip:AddLine("Click: mark it as taken (you opened it before Ebonkit kept track).", 0.5, 0.5, 0.5, true)
+        GameTooltip:AddLine("Right-click: forget this place.", 0.5, 0.5, 0.5)
     elseif e.spot then
         local s = e.spot
         GameTooltip:SetText("Frostveil Presents", 1, 1, 1)
@@ -620,7 +782,7 @@ local function RowTooltip(self)
         if s.x and s.y then GameTooltip:AddLine(string.format("Last one at %.1f, %.1f", s.x, s.y), 0.6, 0.6, 0.6) end
     else
         GameTooltip:SetText("Found before Ebonkit kept track", 1, 1, 1)
-        GameTooltip:AddLine("The server counts these gifts as found, but Ebonkit was not watching when they were opened (or its list was made on another computer), so where they were is not known. A place somebody shares can be one of them and still show as not taken.", 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine("The server counts these gifts as found, but Ebonkit was not watching when they were opened (or its list was made on another computer), so where they were is not known. A place somebody shares can be one of them and still show as not taken: click it there to mark it as taken.", 0.8, 0.8, 0.8, true)
     end
     GameTooltip:Show()
 end
@@ -631,6 +793,12 @@ local function RowClick(self, button)
     if e.header then
         collapsed[e.zone] = not collapsed[e.zone] or nil
         Refresh()
+    elseif e.gift and e.gift.marked and button ~= "RightButton" then
+        GameTooltip:Hide()
+        M.UnmarkTaken(e.gift)
+    elseif e.open and button ~= "RightButton" then
+        GameTooltip:Hide()
+        M.MarkTaken(e.open)
     elseif e.open and button == "RightButton" then
         local known = DB().known
         for i, k in ipairs(known) do
@@ -705,7 +873,7 @@ local function UpdateRows()
                 row.icon:Show()
                 row.left:SetText("        " .. Place(e.gift))
                 row.left:SetTextColor(0.6, 0.6, 0.6)
-                row.right:SetText("taken " .. When(e.gift.t))
+                row.right:SetText(e.gift.marked and "taken (marked)" or ("taken " .. When(e.gift.t)))
                 row.right:SetTextColor(0.6, 0.6, 0.6)
                 row.icon:SetDesaturated(true)
             elseif e.open then
@@ -760,7 +928,7 @@ local function UpdateHeader()
     else
         frame.fortune:SetText("|cffb0b0b0Frostveil Fortune: +10% Soul Ashes per gift or present, shown here after the next one.|r")
     end
-    frame.empty:SetText(#shown == 0 and (EMPTY[db.filter] or EMPTY.all) or "")
+    frame.empty:SetText(#shown == 0 and (search ~= "" and "No place matches what you typed." or EMPTY[db.filter] or EMPTY.all) or "")
     for _, button in ipairs(frame.filters) do
         if button.key == db.filter then button:LockHighlight() else button:UnlockHighlight() end
     end
@@ -890,6 +1058,29 @@ local function CreateWindow()
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     share:SetScript("OnClick", ShareNow)
     Tip(share, "Sends every gift place you know to the player named in the box, or to your target when the box is empty. They need Ebonkit and are asked first.")
+
+    local searchLabel = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    searchLabel:SetPoint("TOPLEFT", 18, -140)
+    searchLabel:SetText("Search")
+    local searchBox = CreateFrame("EditBox", "EbonkitFrostveilSearch", frame, "InputBoxTemplate")
+    searchBox:SetSize(200, 20)
+    searchBox:SetPoint("TOPLEFT", 66, -135)
+    searchBox:SetAutoFocus(false)
+    searchBox:SetMaxLetters(40)
+    searchBox:SetScript("OnTextChanged", function(self)
+        local text = strtrim(self:GetText() or ""):lower()
+        if text == search then return end
+        search = text
+        FauxScrollFrame_SetOffset(scroll, 0)
+        _G[scroll:GetName() .. "ScrollBar"]:SetValue(0)
+        Refresh()
+    end)
+    searchBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    searchBox:SetScript("OnEscapePressed", function(self)
+        self:SetText("")
+        self:ClearFocus()
+    end)
+    Tip(searchBox, "Type part of a zone, a subzone or a player's name. Escape clears it.")
 
     frame.empty = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     frame.empty:SetPoint("TOPLEFT", 24, LIST_TOP - 14)

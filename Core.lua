@@ -40,6 +40,7 @@ ns.defaults = {
         players = {},        -- [realm][name] = { max, last, at }
     },
     frostveil = {
+        updates  = true,     -- say so when another player has a newer Ebonkit
         arrow    = true,     -- an arrow to the nearest gift not taken
         open     = false,    -- the window was left open: it opens again at login
         channel  = true,     -- the realm-wide channel: finds told to, and taken from, everybody with Ebonkit
@@ -209,12 +210,18 @@ SlashCmdList["EBONKIT"] = function(msg)
     elseif msg == "score" then
         if ns.ScoreReport then ns.ScoreReport() end
         return
+    elseif msg == "frostveil status" then
+        if ns.FrostveilStatus then ns.FrostveilStatus() end
+        return
     elseif msg == "frostveil" or msg == "gifts" then
         if ns.ToggleFrostveil then ns.ToggleFrostveil() end
         return
     elseif msg == "ashes" or msg == "ash" then
         if ns.ToggleAshes then ns.ToggleAshes() end
         return
+    elseif msg == "updates" then
+        ns.db.frostveil.updates = not ns.db.frostveil.updates
+        ns.Print("the notice of a newer Ebonkit is " .. (ns.db.frostveil.updates and "on." or "off."))
     elseif msg == "arrow" then
         ns.db.frostveil.arrow = not ns.db.frostveil.arrow
         ns.Print("the arrow to the nearest Frostveil Gift is " .. (ns.db.frostveil.arrow and "on: it shows when a gift you have not taken is known on this continent." or "off."))
@@ -226,7 +233,7 @@ SlashCmdList["EBONKIT"] = function(msg)
         ns.db.offering.enabled = not ns.db.offering.enabled
     elseif msg == "help" then
         ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | frostveil - Frostveil Gifts and Presents, taken and not | share <name> - send your gift places to a player | offering - show or hide the offering advisor")
-        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
+        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | updates - the notice of a newer Ebonkit on or off | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
         return
     else
         if ns.OpenOptions then ns.OpenOptions() end

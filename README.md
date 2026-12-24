@@ -57,6 +57,10 @@ Neither the client nor the server says where the remaining gifts are. The only w
 
 A gift has no id the client can see, so two places count as the same gift when they are within about 12 yards (or 0.4 on the zone map when world coordinates are missing). A place is where the player stood, not the gift's exact spot. Gifts you found before Ebonkit was watching show as a number without a place, and such a gift can still appear as "not taken" when somebody shares it. The list is kept for the account. Nothing is sent to the server's own interface.
 
+### The arrow
+
+An arrow floats on screen and points to the nearest gift you have not taken, with its name and distance. It follows the camera: it points from where it sits to where the gift is on your screen, turns green once the gift is in view, and a gift in view also gets a small marker on the spot. Within 20 yards it says "about here". It appears only when such a gift is known on the continent you are on (inside an instance: in that instance). Drag it to move it, right-click it to pass over a gift until your next login. `/ebonkit arrow` or the options switch it off, `/ebonkit arrow reset` puts it back in place. It needs the position and screen functions of the Project Ebonhold client; without the screen one it turns with your character instead.
+
 ## Minimap button
 
 Click: the Frostveil tracker. Shift-click: the Soul Ash achievements. Right-click: the options. Drag it around the minimap. `/ebonkit minimap` or the options hide it.

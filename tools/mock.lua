@@ -43,6 +43,8 @@ local function Region(kind, name, parent)
     function r:GetFrameLevel() return 1 end
     function r:GetPoint() return "CENTER", UIParent, "CENTER", 0, 0 end
     function r:GetParent() return self.parent end
+    function r:GetCenter() return self.cx or 0, self.cy or 0 end
+    function r:GetEffectiveScale() return 1 end
     function r:GetNormalTexture() return Region("Texture", nil, self) end
     function r:SetScript(what, fn) assert(fn == nil or type(fn) == "function", "SetScript " .. what .. ": not a function"); self.scripts[what] = fn end
     function r:GetScript(what) return self.scripts[what] end
@@ -115,6 +117,9 @@ function GetCurrentMapAreaID() return 28 end
 function GetPlayerMapPosition() return MAPPOS[1], MAPPOS[2] end
 WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent); WorldMapFrame:Hide()
 function EbonholdGetPlayerPosition() return -9000 + MAPPOS[1] * 1000, MAPPOS[2] * 1000, 56.9, 1.2 end
+function GetMapContinents() return "Kalimdor", "Eastern Kingdoms" end
+function GetMapZones(c) if c == 1 then return "Durotar", "Mulgore" end; return "Elwynn Forest", "Westfall", "Stormwind City" end
+function GetPlayerFacing() return 0 end
 PARTY, RAID, SENT = 0, 0, {}
 function GetNumPartyMembers() return PARTY end
 function GetNumRaidMembers() return RAID end
@@ -758,6 +763,50 @@ do
     for _, name in ipairs(UISpecialFrames) do assert(name ~= "EbonkitFrostveilFrame", "Escape would close the tracker") end
     win:Hide(); ns.Frostveil.Init(); Tick(1.1); assert(win:IsShown(), "not opened again at login")
     eq(ns.db.frostveil.channel, false, "a channel switched off is switched on again at the next login")
+    -- the arrow to the nearest gift not taken
+    do
+        local A = assert(ns.Arrow, "no Arrow module")
+        near(A.Turn(0, 0, 0, 100, 0) * 100, 0, "north, facing north"); near(A.Turn(0, 0, 0, 0, 100) * 100, 157, "west is to the left")
+        near(A.Turn(0, 0, math.pi / 2, 100, 0) * 100, -157, "facing west, the north is to the right"); near(A.Turn(0, 0, 0, -100, 1) * 100, 313, "behind")
+        local keepPos = EbonholdGetPlayerPosition
+        local px, py, pz, pf = 0, 0, 0, 0
+        EbonholdGetPlayerPosition = function() return px, py, pz, pf end
+        local arrow = assert(EbonkitGiftArrow, "no arrow"); Tick(0.6); assert(not arrow:IsShown(), "an arrow with nothing to point at")
+        ZONE, SUBZONE = "Elwynn Forest", "Goldshire"
+        db.known = {
+            { z = "Durotar", s = "Razor Hill", wx = 10, wy = 0, wz = 0, from = "Orc" },                 -- another continent
+            { z = "Deadmines", s = "", wx = 20, wy = 0, wz = 0, from = "Delver" },                      -- an instance
+            { z = "Westfall", s = "Sentinel Hill", wx = 0, wy = 300, wz = 0, x = 50, y = 50, from = "Mate" },
+            { z = "Elwynn Forest", s = "Northshire", wx = 1000, wy = 0, wz = 0, from = "Mate" },
+            { z = "Elwynn Forest", s = "No Coordinates", from = "Mate" },
+        }
+        Tick(0.6); assert(arrow:IsShown(), "no arrow")
+        eq(arrow.name:GetText(), "Sentinel Hill", "the nearest on this continent"); eq(arrow.distance:GetText(), "274 m away"); near(arrow.turn * 100, 157, "to the left")
+        arrow:Fire("OnEnter"); show(GameTooltip, "arrow tooltip")
+        arrow:Fire("OnClick", "RightButton"); Tick(0.1); eq(arrow.name:GetText(), "Northshire", "passed over"); eq(arrow.distance:GetText(), "914 m away")
+        px = 5000; Tick(0.6); eq(arrow.distance:GetText(), "3 km 658 m away"); near(math.abs(arrow.turn) * 100, 314, "now behind")
+        px = 990; Tick(0.6); assert(arrow.distance:GetText():find("about here", 1, true) and arrow.icon:IsShown() and not arrow.arrow:IsShown(), "arrived")
+        ZONE = "Deadmines"; px = 0; Tick(0.6); eq(arrow.name:GetText(), "Deadmines", "inside an instance: only its own gifts")
+        arrow:Fire("OnDragStart"); arrow:Fire("OnDragStop"); assert(db.arrowPos, "position not saved")
+        SlashCmdList.EBONKIT("arrow reset"); eq(db.arrowPos, nil); ZONE = "Elwynn Forest"; Tick(0.6); eq(arrow.name:GetText(), "Sentinel Hill", "the reset brings back the ones passed over")
+        SlashCmdList.EBONKIT("arrow"); Tick(0.6); assert(not arrow:IsShown(), "shown while off"); SlashCmdList.EBONKIT("arrow"); Tick(0.6); assert(arrow:IsShown())
+        -- with the client's projection the arrow points at the gift on the screen, from where it sits
+        local marker = assert(EbonkitGiftMarker, "no marker"); assert(not marker:IsShown(), "a marker without a projection")
+        UIParent:SetSize(1000, 800); arrow.cx, arrow.cy = 500, 400
+        local nx, ny, depth = 0, 0.5, 10
+        EbonholdWorldToScreen = function() return nx, ny, depth, 99 end
+        Tick(0.1); near(arrow.turn * 100, 0, "straight above the arrow"); assert(marker:IsShown(), "no marker on a gift in view")
+        nx, ny = 0.8, 0; Tick(0.1); near(arrow.turn * 100, -157, "to the right of the arrow")
+        nx, ny = -0.8, 0; Tick(0.1); near(arrow.turn * 100, 157, "to the left")
+        arrow.cx, arrow.cy = 900, 700; nx, ny = 0.8, 0.9; Tick(0.1); near(arrow.turn * 100, 0, "from where the arrow sits, not from the middle of the screen")
+        arrow.cx, arrow.cy = 500, 400; nx, ny = 1.6, 0; Tick(0.1); near(arrow.turn * 100, -157, "off screen to the right"); assert(not marker:IsShown(), "a marker off screen")
+        nx, ny, depth = 0.5, 0, -10; Tick(0.1); near(arrow.turn * 100, 157, "behind the camera: mirrored back"); assert(not marker:IsShown())
+        nx, ny, depth = 0, 0, 10; Tick(0.1); assert(marker:IsShown()); eq(marker.text:GetText(), "274 m")
+        EbonholdWorldToScreen = function() return nil end; Tick(0.1); near(arrow.turn * 100, 157, "no camera: by the character's facing"); assert(not marker:IsShown())
+        EbonholdWorldToScreen = nil
+        db.known = {}; Tick(0.6); assert(not arrow:IsShown() and not marker:IsShown(), "still shown with nothing left")
+        EbonholdGetPlayerPosition = keepPos
+    end
     -- minimap button
     local mini = assert(EbonkitMinimapButton, "no minimap button"); assert(mini:IsShown())
     mini:Fire("OnEnter"); show(GameTooltip, "minimap tooltip")

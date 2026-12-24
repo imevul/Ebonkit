@@ -350,7 +350,14 @@ Check("Share with everyone", COL[3], -432,
     function() return ns.db.frostveil.channel end,
     function(v) ns.db.frostveil.channel = v end,
     "Joins a hidden chat channel that every Ebonkit with this box ticked shares. Each gift you open is told there, you are told of the others' finds, and when you log in one of them sends you a list. Anybody can write to that channel: a place can be wrong, right-click it in the tracker to forget it.")
-Note("Where you opened Frostveil Gifts and Presents, and the gifts other Ebonkit users told you of that you have not taken. /ebonkit frostveil opens it, /ebonkit share <name> sends your places to a player.", -464)
+Check("Arrow to the nearest gift", COL[1], -462,
+    function() return ns.db.frostveil.arrow end,
+    function(v) ns.db.frostveil.arrow = v end,
+    "A floating arrow that points to the nearest gift you have not taken, with the distance. It only shows when such a gift is known on the continent you are on. Drag it to move it, right-click it to pass over a gift.")
+ActionButton("Reset the arrow", COL[2], -464, 150, function()
+    if ns.ArrowReset then ns.ArrowReset() end
+end)
+Note("Where you opened Frostveil Gifts and Presents, and the gifts other Ebonkit users told you of that you have not taken. /ebonkit frostveil opens it, /ebonkit share <name> sends your places to a player.", -494)
 
 page = panel
 

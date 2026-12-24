@@ -35,6 +35,10 @@ ns.defaults = {
         tooltip = true,      -- gear score on item tooltips
         offset  = 0,         -- Torment levels added to the estimate
     },
+    seen = {
+        tooltip = true,      -- the Torment a player was seen on, on that player's tooltip
+        players = {},        -- [realm][name] = { max, last, at }
+    },
     ashes = {
         sort   = "closest",  -- closest | biggest | category
         earned = false,      -- list the earned achievements too
@@ -164,6 +168,11 @@ SLASH_EBONKIT1 = "/ebonkit"
 SLASH_EBONKIT2 = "/ek"
 SlashCmdList["EBONKIT"] = function(msg)
     msg = string.lower(strtrim(msg or ""))
+    local seen = msg:match("^seen%s*(.*)$")
+    if seen then
+        if ns.SeenReport then ns.SeenReport(seen) end
+        return
+    end
     local bar = ns.db.bar
     if msg == "lock" then
         bar.locked = true
@@ -186,7 +195,7 @@ SlashCmdList["EBONKIT"] = function(msg)
     elseif msg == "offering" then
         ns.db.offering.enabled = not ns.db.offering.enabled
     elseif msg == "help" then
-        ns.Print("/ebonkit - options | score - gear, build and player score | ashes - Soul Ash achievements | offering - show or hide the offering advisor")
+        ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | offering - show or hide the offering advisor")
         ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | status - what The Whole Board automation saw")
         return
     else

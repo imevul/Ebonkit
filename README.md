@@ -41,6 +41,10 @@ Item tooltips get a gear score line, with the gain or loss against the piece wor
 
 The **Torment** shown is an estimate, not a rule of the server. It compares the gear with what a level 80 character needs to start raiding (item level 213 in every slot), whatever the character's level, and the build with a typical build of its class (one pick per level, each the best of three echoes offered). A character at 100% on both stands at the door of Torment I, the one a first raid boss opens; from there the result is set against the server's own monster health and damage figures. Gear weighs more than the build: a tenth more gear is worth about one more Torment at the low end. Both yardsticks were set on a single character (a cloth caster), so other classes may read a step off. The skill tree, the class trees and Prestige are not counted, so the options have a correction (Torment levels added or taken off) to line it up with what you actually clear.
 
+### Other players
+
+For somebody else only the gear can be read (by inspecting), not the echoes. What the server does show is the Torment a player is on: it opens that player's chat lines ("[Torment X] ..."). Ebonkit remembers the highest one each player was seen with and adds it to the player's tooltip ("Seen on Torment X", with how long ago, and the last one seen when it is lower). `/ebonkit seen <name>`, or with a player targeted, prints it. It is only known for players who spoke while you were online, players on Normal carry no tag, and a player not seen for 60 days is forgotten.
+
 ## Soul Ash achievements
 
 `/ebonkit ashes` (or a key binding) lists the achievements that raise the Soul Ash multiplier for good: what each gives, how far it is, and the total earned. Sort by closest, biggest or category. Click a line to open the achievement, Shift-click to link it. On a fresh realm the old realm's Legacy achievements are left out.

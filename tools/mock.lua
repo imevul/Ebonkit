@@ -102,6 +102,11 @@ if (arg and arg[3]) ~= "stocksheet" then
 end
 PaperDollFrame.shown = false
 UISpecialFrames = {}
+UNITS = {}   -- unit token -> { name, player }
+function UnitExists(unit) return UNITS[unit] ~= nil end
+function UnitIsPlayer(unit) return UNITS[unit] ~= nil and UNITS[unit].player end
+function UnitName(unit) return UNITS[unit] and UNITS[unit].name end
+function GetRealmName() return "Roguelite - Fresh I" end
 local function Tooltip(name)
     local t = CreateFrame("GameTooltip", name, UIParent)
     t.lines = {}
@@ -117,6 +122,7 @@ local function Tooltip(name)
     function t:SetText(text) self.lines = {}; add(self, text) end
     function t:ClearLines() self.lines = {} end
     function t:GetItem() return "item", self.item end
+    function t:GetUnit() return self.unit and UNITS[self.unit] and UNITS[self.unit].name, self.unit end
     function t:SetOwner() self.lines = {} end
     return t
 end
@@ -430,6 +436,55 @@ eq(#tip(GameTooltip, Link(5)).lines, 1, "tooltip option off"); ns.db.score.toolt
 ns.db.score.sheet = false; ns.Apply(); assert(not sheet:IsShown()); ns.db.score.sheet = true; ns.Apply(); assert(sheet:IsShown())
 SlashCmdList.EBONKIT("score")
 ProjectEbonhold.PlayerRunUI.UpdateGrantedPerks(); Fire("PLAYER_EQUIPMENT_CHANGED"); Fire("UNIT_INVENTORY_CHANGED", "target"); Tick(0.4)
+
+-- ── 3b. The Torment other players were seen on ──────────────────────────────
+do
+    local Seen = assert(ns.Seen, "no Seen module")
+    eq(Seen.Parse("[Torment X] any t30 raids seller?"), 10, "plain tag")
+    eq(Seen.Parse("|cffff4444[Torment XXIX]|r lfg"), 29, "coloured tag")
+    eq(Seen.Parse("|cffff4444[|rTorment IV] x"), 4, "colour inside the tag")
+    eq(Seen.Parse(" [Torment I] hi"), 1, "leading space")
+    eq(Seen.Parse("[Torment CCLIV] top"), 254, "the highest tier")
+    eq(Seen.Parse("lf tank for [Torment X] naxx"), nil, "a tag typed further in")
+    eq(Seen.Parse("[Torment] You cannot change difficulty"), nil, "the server's own notice")
+    eq(Seen.Parse("[Torment 10] x"), nil, "not a numeral"); eq(Seen.Parse("[Torment ] x"), nil); eq(Seen.Parse(""), nil); eq(Seen.Parse(nil), nil)
+    eq(Seen.Get("Lodmage"), nil, "nobody seen yet")
+    Fire("CHAT_MSG_CHANNEL", "[Torment X] any t30 raids seller?", "Lodmage", "", "6. World")
+    Fire("CHAT_MSG_SAY", "hello there", "Quietone")
+    Fire("CHAT_MSG_GUILD", "|cffff4444[Torment III]|r back on my alt tier", "Lodmage-Roguelite - Fresh I")
+    Fire("CHAT_MSG_WHISPER", "[Torment XII] inv", "Other")
+    local highest, last, at = Seen.Get("Lodmage")
+    eq(highest, 10, "highest kept"); eq(last, 3, "last seen"); assert(at > 0)
+    eq(Seen.Get("Quietone"), nil, "no tag, no entry"); eq((Seen.Get("Other")), 12)
+    UNITS.mouseover = { name = "Lodmage", player = true }
+    GameTooltip:ClearLines(); GameTooltip:AddLine("Lodmage"); GameTooltip.unit = "mouseover"; GameTooltip:Fire("OnTooltipSetUnit")
+    show(GameTooltip, "a player seen on Torment X, then III")
+    eq(#GameTooltip.lines, 2); assert(GameTooltip.lines[2]:find("Seen on Torment X (last Torment III)", 1, true))
+    UNITS.mouseover = { name = "Quietone", player = true }
+    GameTooltip:ClearLines(); GameTooltip:AddLine("Quietone"); GameTooltip:Fire("OnTooltipSetUnit"); eq(#GameTooltip.lines, 1, "unseen player got a line")
+    UNITS.mouseover = { name = "Other", player = false }   -- a creature of the same name
+    GameTooltip:ClearLines(); GameTooltip:AddLine("Other"); GameTooltip:Fire("OnTooltipSetUnit"); eq(#GameTooltip.lines, 1, "a creature got a line")
+    UNITS.mouseover = { name = "Other", player = true }
+    ns.db.seen.tooltip = false
+    GameTooltip:ClearLines(); GameTooltip:AddLine("Other"); GameTooltip:Fire("OnTooltipSetUnit"); eq(#GameTooltip.lines, 1, "option off"); ns.db.seen.tooltip = true
+    GameTooltip:ClearLines(); GameTooltip:AddLine("Other"); GameTooltip:Fire("OnTooltipSetUnit"); eq(#GameTooltip.lines, 2)
+    GameTooltip.unit = nil
+    GameTooltip:ClearLines(); GameTooltip:AddLine("x"); GameTooltip:Fire("OnTooltipSetUnit"); eq(#GameTooltip.lines, 1, "no unit")
+    SlashCmdList.EBONKIT("seen lodmage"); SlashCmdList.EBONKIT("seen nobody"); SlashCmdList.EBONKIT("seen")
+    UNITS.target = { name = "Other", player = true }; SlashCmdList.EBONKIT("seen"); UNITS.target = nil
+    -- old entries are forgotten at login, the rest kept
+    local players = ns.db.seen.players["Roguelite - Fresh I"]
+    players.Ancient = { max = 5, last = 5, at = time() - 61 * 86400 }
+    players.Broken = "x"
+    ns.db.seen.players.Emptyrealm = {}
+    for i = 1, 4100 do players["Crowd" .. i] = { max = 1, last = 1, at = time() - 86400 - i } end
+    Seen.Init()
+    eq(players.Ancient, nil, "old entry kept"); eq(players.Broken, nil); eq(ns.db.seen.players.Emptyrealm, nil)
+    eq((Seen.Get("Lodmage")), 10, "fresh entry lost")
+    local count = 0; for _ in pairs(players) do count = count + 1 end
+    eq(count, 4000, "limit"); assert(players.Crowd1 and not players.Crowd4100, "the longest unseen go first")
+    for i = 1, 4100 do players["Crowd" .. i] = nil end
+end
 
 -- ── 4. Soul Ash achievements ─────────────────────────────────────────────────
 print("== Soul Ash achievements")

@@ -292,6 +292,10 @@ Slider("Torment correction", COL[3], -88, -10, 10, 1,
 ActionButton("Print my scores", COL[1], -118, 150, function()
     if ns.ScoreReport then ns.ScoreReport() end
 end)
+Check("Torment of other players", COL[2], -116,
+    function() return ns.db.seen.tooltip end,
+    function(v) ns.db.seen.tooltip = v end,
+    "Adds the highest Torment a player was seen on to that player's tooltip. It is read off the tag the server puts in front of chat lines, so it is only known for players who spoke while you were online.")
 Note("Player score = gear score + build score, both in points of a primary attribute. The build score is the worth of the echoes you hold, scored by Resonance when it is loaded. The Torment is an estimate: your gear against raid-entry gear (item level 213), your build against a typical one.", -148)
 
 -- Soul Ash achievements

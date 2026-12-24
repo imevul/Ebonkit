@@ -1,13 +1,16 @@
 ## Interface: 30300
 ## Title: Ebonkit
-## Notes: Small utilities for Project Ebonhold: auto-repair, "The Whole Board" turn-in and pick-up, and a hotbar for the Toolbelt.
+## Notes: Small utilities for Project Ebonhold: auto-repair, "The Whole Board", a Toolbelt hotbar, gear and player score, Soul Ash achievements and an offering advisor.
 ## Author: Imevul
-## Version: 1.0.0
-## OptionalDeps: ProjectEbonhold
+## Version: 1.1.0
+## OptionalDeps: ProjectEbonhold, Resonance
 ## SavedVariables: EbonkitDB
 
 Core.lua
 Repair.lua
 Board.lua
 Bar.lua
+Score.lua
+Ashes.lua
+Offering.lua
 Options.lua

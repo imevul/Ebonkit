@@ -26,4 +26,10 @@
 	<Binding name="EBONKIT_LOOT">
 		Ebonkit.Use("loot")
 	</Binding>
+	<Binding name="EBONKIT_ASHES" header="EBONKITWINDOWS">
+		Ebonkit.ToggleAshes()
+	</Binding>
+	<Binding name="EBONKIT_OFFERING">
+		Ebonkit.ToggleOffering()
+	</Binding>
 </Bindings>

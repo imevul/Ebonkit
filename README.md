@@ -28,3 +28,35 @@ One button per Toolbelt feature the character owns, plus one per waystone shortc
 - Every feature has a key binding under Key Bindings > "Ebonkit - Toolbelt".
 
 `/ebonkit bar | lock | unlock | reset` do the obvious from chat.
+
+## Gear score, player score, Torment
+
+Three numbers, on the character sheet (a line over the item level, hover for the details) and with `/ebonkit score`:
+
+- **Gear score**: what the worn items are worth to this character, in points of a primary attribute. It uses the rates the server gives its own stat echoes (2 spell power, 3 attack power or 8 armor for a point; a rating point is worth 1.6), and counts Versatility and Mastery. Stats the character cannot use count less. Gems count by their quality, an affix by its rank (once per affix); enchants are not counted.
+- **Build score**: what the echoes held are worth, in the same points. With Resonance 1.2 or later loaded, every echo is scored for this character. Without it, each echo counts at the budget of its rarity.
+- **Player score**: the two added up.
+
+Item tooltips get a gear score line, with the gain or loss against the piece worn in that slot.
+
+The **Torment** shown is an estimate, not a rule of the server. It compares the gear with ordinary gear of the character's level (dungeon blues at 80) and the build with a typical build of its class (one pick per level, each the best of three echoes offered), and sets the result against the server's own monster health and damage figures. Gear weighs more than the build: each of the server's gear steps carries the estimate into the next Torment step. The skill tree, the class trees and Prestige are not counted, so the options have a correction (Torment levels added or taken off) to line it up with what you actually clear.
+
+## Soul Ash achievements
+
+`/ebonkit ashes` (or a key binding) lists the achievements that raise the Soul Ash multiplier for good: what each gives, how far it is, and the total earned. Sort by closest, biggest or category. Click a line to open the achievement, Shift-click to link it. On a fresh realm the old realm's Legacy achievements are left out.
+
+## Offering advisor
+
+A small movable panel for the run in progress:
+
+- the run's Soul Ashes and Shards, and the contract bonus (the Reaper's Gaze);
+- what an offering at a Spirit Healer would bank now, and what a death would lose;
+- the price of the next resurrection, the offerings left this week;
+- the contract held, with its progress and time left;
+- one line of advice (finish the contract first, the bonus is at its cap, no offering left...).
+
+It only reads what the server already sent to its own interface. It never offers, takes a contract or accepts death. `/ebonkit offering` shows or hides it.
+
+## Testing
+
+`lua5.1 Ebonkit/tools/mock.lua .` from the AddOns folder runs the addon against a strict mock of the 3.3.5 API (add `noresonance` to run it without Resonance). It checks the arithmetic and that nothing errors; it proves nothing about the server.

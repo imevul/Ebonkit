@@ -1,5 +1,5 @@
 -- Ebonkit: small utilities for Project Ebonhold.
--- Core: saved settings, a timer, the module list and the slash command.
+-- Core: saved settings, a timer, shared helpers, the module list and the slash command.
 
 local ADDON, ns = ...
 
@@ -29,6 +29,21 @@ ns.defaults = {
         waystones    = true,
         scale        = 1,
         hide         = {},   -- [feature key] = true: owned, but kept off the bar
+    },
+    score = {
+        sheet   = true,      -- the scores on the character sheet
+        tooltip = true,      -- gear score on item tooltips
+        offset  = 0,         -- Torment levels added to the estimate
+    },
+    ashes = {
+        sort   = "closest",  -- closest | biggest | category
+        earned = false,      -- list the earned achievements too
+    },
+    offering = {
+        enabled      = true,
+        locked       = false,
+        hideInCombat = false,
+        scale        = 1,
     },
 }
 
@@ -84,6 +99,34 @@ function ns.Callboard()
     return ProjectEbonhold and ProjectEbonhold.Callboard
 end
 
+-- ── Numbers ──────────────────────────────────────────────────────────────────
+-- 1234567 -> "1,234,567". Soul Ash amounts pass 2^31, which string.format("%d") refuses.
+function ns.Number(n)
+    n = tonumber(n) or 0
+    local text = string.format("%.0f", math.abs(n))
+    local count
+    repeat
+        text, count = text:gsub("^(%d+)(%d%d%d)", "%1,%2")
+    until count == 0
+    return (n < 0 and "-" or "") .. text
+end
+
+local ROMAN = { { 100, "C" }, { 90, "XC" }, { 50, "L" }, { 40, "XL" }, { 10, "X" }, { 9, "IX" }, { 5, "V" }, { 4, "IV" }, { 1, "I" } }
+
+-- 0 -> "Normal", 4 -> "Torment IV"
+function ns.TormentName(torment)
+    torment = math.floor(tonumber(torment) or 0)
+    if torment <= 0 then return "Normal" end
+    local text = ""
+    for _, r in ipairs(ROMAN) do
+        while torment >= r[1] do
+            text = text .. r[2]
+            torment = torment - r[1]
+        end
+    end
+    return "Torment " .. text
+end
+
 -- ── Modules ──────────────────────────────────────────────────────────────────
 -- A module is a table with an optional Init() (once, at login) and Apply()
 -- (after any setting changed).
@@ -111,7 +154,7 @@ loader:SetScript("OnEvent", function(self, event, name)
         end
         ns.Apply()
         if not ProjectEbonhold then
-            ns.Print("the Project Ebonhold interface was not found: only merchant repair works.")
+            ns.Print("the Project Ebonhold interface was not found: only merchant repair and the gear score work.")
         end
     end
 end)
@@ -134,8 +177,17 @@ SlashCmdList["EBONKIT"] = function(msg)
     elseif msg == "status" then
         if ns.BoardStatus then ns.BoardStatus() end
         return
+    elseif msg == "score" then
+        if ns.ScoreReport then ns.ScoreReport() end
+        return
+    elseif msg == "ashes" or msg == "ash" then
+        if ns.ToggleAshes then ns.ToggleAshes() end
+        return
+    elseif msg == "offering" then
+        ns.db.offering.enabled = not ns.db.offering.enabled
     elseif msg == "help" then
-        ns.Print("/ebonkit - options | bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | status - what The Whole Board automation saw")
+        ns.Print("/ebonkit - options | score - gear, build and player score | ashes - Soul Ash achievements | offering - show or hide the offering advisor")
+        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | status - what The Whole Board automation saw")
         return
     else
         if ns.OpenOptions then ns.OpenOptions() end

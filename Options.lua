@@ -1,10 +1,18 @@
--- Ebonkit: the options panel (Interface > AddOns > Ebonkit, or /ebonkit).
+-- Ebonkit: the options panels (Interface > AddOns > Ebonkit, or /ebonkit).
 
 local ADDON, ns = ...
 
 local panel = CreateFrame("Frame", "EbonkitOptionsPanel", UIParent)
 panel.name = "Ebonkit"
 panel:Hide()
+
+-- Second page, listed under the first: scores, Soul Ash achievements, offering advisor.
+local panel2 = CreateFrame("Frame", "EbonkitOptionsPanel2", UIParent)
+panel2.name = "Scores and Soul Ashes"
+panel2.parent = "Ebonkit"
+panel2:Hide()
+
+local page = panel             -- the page the helpers below build on
 
 local COL = { 16, 210, 404 }   -- x of the three columns
 local controls = {}            -- each has :Sync()
@@ -32,20 +40,21 @@ local function Tooltip(widget, title, text)
 end
 
 local function Header(text, y)
-    local fs = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    local fs = page:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     fs:SetPoint("TOPLEFT", 16, y)
     fs:SetText(text)
-    local line = panel:CreateTexture(nil, "ARTWORK")
+    local line = page:CreateTexture(nil, "ARTWORK")
     line:SetTexture(1, 1, 1, 0.15)
     line:SetHeight(1)
-    line:SetPoint("LEFT", fs, "RIGHT", 8, 0)
-    line:SetPoint("RIGHT", panel, "RIGHT", -16, 0)
+    -- both anchors on the same height: a LEFT and a RIGHT anchor would each set the line's height on the page
+    line:SetPoint("TOPLEFT", fs, "TOPRIGHT", 8, -6)
+    line:SetPoint("TOPRIGHT", page, "TOPRIGHT", -16, y - 6)
 end
 
 -- get() -> boolean, set(boolean); enabled() -> boolean (optional: greyed when false)
 local function Check(label, x, y, get, set, tip, enabled)
     local name = NextName()
-    local cb = CreateFrame("CheckButton", name, panel, "InterfaceOptionsCheckButtonTemplate")
+    local cb = CreateFrame("CheckButton", name, page, "InterfaceOptionsCheckButtonTemplate")
     cb:SetPoint("TOPLEFT", x, y)
     local text = _G[name .. "Text"]
     text:SetText(label)
@@ -72,7 +81,7 @@ end
 
 local function Slider(label, x, y, min, max, step, get, set, format, tip)
     local name = NextName()
-    local s = CreateFrame("Slider", name, panel, "OptionsSliderTemplate")
+    local s = CreateFrame("Slider", name, page, "OptionsSliderTemplate")
     s:SetPoint("TOPLEFT", x + 4, y)
     s:SetWidth(170)
     s:SetMinMaxValues(min, max)
@@ -236,16 +245,102 @@ reset:SetScript("OnClick", function()
     Changed()
 end)
 
+-- ── Second page ──────────────────────────────────────────────────────────────
+page = panel2
+
+local title2 = page:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+title2:SetPoint("TOPLEFT", 16, -16)
+title2:SetText("Ebonkit: scores and Soul Ashes")
+local sub2 = page:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+sub2:SetPoint("TOPLEFT", title2, "BOTTOMLEFT", 0, -6)
+sub2:SetText("/ebonkit score prints the scores, /ebonkit ashes opens the achievement list.")
+
+local function Note(text, y)
+    local fs = page:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    fs:SetPoint("TOPLEFT", COL[1] + 4, y)
+    fs:SetPoint("TOPRIGHT", page, "TOPRIGHT", -16, y)
+    fs:SetJustifyH("LEFT")
+    fs:SetJustifyV("TOP")
+    fs:SetTextColor(0.7, 0.7, 0.7)
+    fs:SetText(text)
+    return fs
+end
+
+local function ActionButton(label, x, y, width, onClick)
+    local b = CreateFrame("Button", NextName(), page, "UIPanelButtonTemplate")
+    b:SetSize(width, 22)
+    b:SetPoint("TOPLEFT", x + 4, y)
+    b:SetText(label)
+    b:SetScript("OnClick", onClick)
+    return b
+end
+
+-- Scores
+Header("Gear score, player score, Torment", -62)
+Check("On the character sheet", COL[1], -80,
+    function() return ns.db.score.sheet end,
+    function(v) ns.db.score.sheet = v end,
+    "Shows your gear score, your player score and the Torment they point to over the item level on your character sheet. Hover the line for the details.")
+Check("On item tooltips", COL[2], -80,
+    function() return ns.db.score.tooltip end,
+    function(v) ns.db.score.tooltip = v end,
+    "Adds an item's gear score to its tooltip, and what it would add over the piece you wear in its place.")
+Slider("Torment correction", COL[3], -88, -10, 10, 1,
+    function() return ns.db.score.offset end,
+    function(v) ns.db.score.offset = v end,
+    "%+d", "Torment levels added to the estimate. The skill tree, the class trees and Prestige are not in the score: raise this if the estimate reads lower than what you clear, lower it if it reads higher.")
+ActionButton("Print my scores", COL[1], -118, 150, function()
+    if ns.ScoreReport then ns.ScoreReport() end
+end)
+Note("Player score = gear score + build score, both in points of a primary attribute. The build score is the worth of the echoes you hold, scored by Resonance when it is loaded. The Torment is an estimate: your gear against ordinary gear of your level, your build against a typical one.", -148)
+
+-- Soul Ash achievements
+Header("Soul Ash achievements", -200)
+ActionButton("Open the list", COL[1], -218, 150, function()
+    if ns.ToggleAshes then ns.ToggleAshes() end
+end)
+Note("The achievements that raise your Soul Ash multiplier for good, with what each gives and how far you are. A key can be bound to it under Key Bindings.", -248)
+
+-- Offering advisor
+Header("Offering advisor", -288)
+local function AdvisorOn() return ns.db.offering.enabled end
+Check("Show the advisor", COL[1], -306,
+    AdvisorOn,
+    function(v) ns.db.offering.enabled = v end,
+    "A small panel: what an offering would bank now, what a death would cost, the offerings left this week and the contract you hold.")
+Check("Lock position", COL[2], -306,
+    function() return ns.db.offering.locked end,
+    function(v) ns.db.offering.locked = v end,
+    "Unlocked, the panel is moved by dragging it.", AdvisorOn)
+Check("Hide in combat", COL[3], -306,
+    function() return ns.db.offering.hideInCombat end,
+    function(v) ns.db.offering.hideInCombat = v end, nil, AdvisorOn)
+Slider("Scale", COL[1], -342, 0.6, 1.6, 0.05,
+    function() return ns.db.offering.scale end,
+    function(v) ns.db.offering.scale = v end,
+    "%.2f")
+ActionButton("Reset its position", COL[2], -338, 150, function()
+    ns.db.offering.pos = nil
+    ns.db.offering.scale = 1
+    Changed()
+end)
+Note("The advisor only reads what the server already sent to its own interface. It never offers, takes a contract or accepts death for you.", -376)
+
+page = panel
+
 -- ── Wiring ───────────────────────────────────────────────────────────────────
 function ns.RefreshOptions()
-    if not ns.db or not panel:IsShown() then return end
+    if not ns.db or not (panel:IsShown() or panel2:IsShown()) then return end
     for _, c in ipairs(controls) do c:Sync() end
 end
 
 panel:SetScript("OnShow", ns.RefreshOptions)
 panel.refresh = ns.RefreshOptions
+panel2:SetScript("OnShow", ns.RefreshOptions)
+panel2.refresh = ns.RefreshOptions
 
 InterfaceOptions_AddCategory(panel)
+InterfaceOptions_AddCategory(panel2)
 
 function ns.OpenOptions()
     -- twice: the first call of a session only opens the window (stock client quirk)

@@ -1,0 +1,483 @@
+-- Ebonkit test run outside the game: lua5.1 Ebonkit/tools/mock.lua <AddOns folder> [noresonance]
+-- A strict mock of the WoW 3.3.5 API: a frame method that is not listed below is an error, so a
+-- misspelt call fails here instead of in game. It proves nothing about the server.
+local ROOT = arg[1] or "."
+local WITH_RESONANCE = arg[2] ~= "noresonance"
+
+bit = { band = function(a, b) local r, m = 0, 1; while a > 0 and b > 0 do if a % 2 == 1 and b % 2 == 1 then r = r + m end; a, b, m = math.floor(a / 2), math.floor(b / 2), m * 2 end; return r end }
+strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+strsplit = function(sep, s) local out = {}; for part in (s .. sep):gmatch("(.-)" .. sep) do out[#out + 1] = part end; return unpack(out) end
+tinsert = table.insert
+wipe = function(t) for k in pairs(t) do t[k] = nil end; return t end
+local now = 1000
+function GetTime() return now end
+time = os.time
+
+-- ── Frames ───────────────────────────────────────────────────────────────────
+local METHODS = {}
+for name in ([[SetPoint ClearAllPoints SetAllPoints SetSize SetWidth SetHeight SetScale SetAlpha SetFrameStrata SetFrameLevel
+    SetToplevel SetClampedToScreen SetBackdrop SetBackdropColor SetBackdropBorderColor EnableMouse EnableMouseWheel SetMovable
+    RegisterForDrag RegisterForClicks StartMoving StopMovingOrSizing RegisterEvent UnregisterEvent SetTexture SetTexCoord
+    SetVertexColor SetBlendMode SetDesaturated SetTextColor SetJustifyH SetJustifyV SetWordWrap SetFont SetNormalTexture
+    SetPushedTexture SetHighlightTexture LockHighlight UnlockHighlight SetHitRectInsets SetMinMaxValues SetValueStep
+    SetAutoFocus SetMaxLetters ClearFocus Enable Disable SetOwner SetID SetNormalFontObject SetAttribute SetDrawLayer
+    SetCooldown SetParent SetNonSpaceWrap SetShadowOffset SetGradientAlpha SetHighlightFontObject SetDisabledTexture]]):gmatch("%S+") do
+    METHODS[name] = true
+end
+
+local frames, byEvent = {}, {}
+local function Region(kind, name, parent)
+    local r = { kind = kind, name = name, parent = parent, shown = true, scripts = {}, hooks = {}, text = "", points = {}, width = 100, height = 20 }
+    function r:GetName() return self.name end
+    function r:Show() local was = self.shown; self.shown = true; if not was and self.scripts.OnShow and self:IsVisible() then self.scripts.OnShow(self) end end
+    function r:Hide() local was = self.shown; self.shown = false; if was and self.scripts.OnHide then self.scripts.OnHide(self) end end
+    function r:IsShown() return self.shown end
+    function r:IsVisible() local f = self; while f do if not f.shown then return false end; f = f.parent end; return true end
+    function r:SetText(v) assert(v == nil or type(v) == "string" or type(v) == "number", "SetText: bad value " .. type(v)); self.text = tostring(v or "") end
+    function r:GetText() return self.text end
+    function r:GetStringWidth() return #self.text * 6 end
+    function r:GetStringHeight() return 12 * math.max(1, math.ceil(#self.text * 6 / math.max(self.width, 1))) end
+    function r:GetWidth() return self.width end
+    function r:GetHeight() return self.height end
+    function r:GetFrameLevel() return 1 end
+    function r:GetPoint() return "CENTER", UIParent, "CENTER", 0, 0 end
+    function r:GetParent() return self.parent end
+    function r:GetNormalTexture() return Region("Texture", nil, self) end
+    function r:SetScript(what, fn) assert(fn == nil or type(fn) == "function", "SetScript " .. what .. ": not a function"); self.scripts[what] = fn end
+    function r:GetScript(what) return self.scripts[what] end
+    function r:HookScript(what, fn) assert(type(fn) == "function"); self.hooks[what] = self.hooks[what] or {}; table.insert(self.hooks[what], fn) end
+    function r:CreateFontString() return Region("FontString", nil, self) end
+    function r:CreateTexture() return Region("Texture", nil, self) end
+    function r:SetChecked(v) self.checked = v and true or false end
+    function r:GetChecked() return self.checked and 1 or nil end
+    function r:SetValue(v) self.value = v; if self.scripts.OnValueChanged then self.scripts.OnValueChanged(self, v) end end
+    function r:GetValue() return self.value end
+    function r:HasFocus() return false end
+    function r:RegisterEvent(event) byEvent[event] = byEvent[event] or {}; table.insert(byEvent[event], self) end
+    function r:SetWidth(v) assert(type(v) == "number", "SetWidth: not a number"); self.width = v end
+    function r:SetHeight(v) assert(type(v) == "number", "SetHeight: not a number"); self.height = v end
+    function r:SetSize(w, h) assert(type(w) == "number" and type(h) == "number", "SetSize: not numbers"); self.width, self.height = w, h end
+    function r:SetPoint(point, ...) assert(type(point) == "string", "SetPoint: bad point"); self.points[#self.points + 1] = point end
+    function r:Fire(what, ...)
+        if self.scripts[what] then self.scripts[what](self, ...) end
+        for _, fn in ipairs(self.hooks[what] or {}) do fn(self, ...) end
+    end
+    return setmetatable(r, { __index = function(_, key)
+        if METHODS[key] then return function() end end
+        if type(key) == "string" and key:match("^[A-Z]") and key ~= "Sync" then
+            error("frame method not in the 3.3.5 mock: " .. key .. " (" .. tostring(kind) .. ")", 2)
+        end
+    end })
+end
+
+local TEMPLATE_CHILDREN = {
+    InterfaceOptionsCheckButtonTemplate = { "Text" }, UICheckButtonTemplate = { "Text" },
+    OptionsSliderTemplate = { "Text", "Low", "High" }, FauxScrollFrameTemplate = { "ScrollBar" },
+}
+function CreateFrame(kind, name, parent, template)
+    assert(type(kind) == "string", "CreateFrame: no frame type")
+    local f = Region(kind, name, parent)
+    frames[#frames + 1] = f
+    if name then
+        _G[name] = f
+        for _, child in ipairs(TEMPLATE_CHILDREN[template or ""] or {}) do _G[name .. child] = Region(child, name .. child, f) end
+    end
+    return f
+end
+local function Fire(event, ...)
+    for _, f in ipairs(byEvent[event] or {}) do if f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end end
+end
+local function Tick(seconds)
+    now = now + seconds
+    for _, f in ipairs(frames) do if f.scripts.OnUpdate and f.shown then f.scripts.OnUpdate(f, seconds) end end
+end
+
+UIParent = Region("Frame", "UIParent")
+PaperDollFrame = CreateFrame("Frame", "PaperDollFrame", UIParent)
+CharacterModelFrame = CreateFrame("Frame", "CharacterModelFrame", PaperDollFrame)
+PaperDollFrame.shown = false
+UISpecialFrames = {}
+local function Tooltip(name)
+    local t = CreateFrame("GameTooltip", name, UIParent)
+    t.lines = {}
+    function t:NumLines() return #self.lines end
+    local function add(self, left, right)
+        assert(type(left) == "string", "tooltip line is not a string: " .. type(left))
+        self.lines[#self.lines + 1] = right and (left .. "  ....  " .. right) or left
+        local n = #self.lines
+        _G[name .. "TextLeft" .. n] = { GetText = function() return left end }
+    end
+    function t:AddLine(text) add(self, text) end
+    function t:AddDoubleLine(l, r) assert(type(r) == "string", "tooltip right side is not a string"); add(self, l, r) end
+    function t:SetText(text) self.lines = {}; add(self, text) end
+    function t:ClearLines() self.lines = {} end
+    function t:GetItem() return "item", self.item end
+    function t:SetOwner() self.lines = {} end
+    return t
+end
+GameTooltip, ItemRefTooltip = Tooltip("GameTooltip"), Tooltip("ItemRefTooltip")
+ShoppingTooltip1, ShoppingTooltip2 = Tooltip("ShoppingTooltip1"), Tooltip("ShoppingTooltip2")
+local function show(tt, title) print("--- " .. title); for _, l in ipairs(tt.lines) do print("   " .. (tostring(l):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "*"))) end end
+
+local chat = {}
+DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) m = m:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""); chat[#chat + 1] = m; print("CHAT> " .. m) end }
+SlashCmdList = {}
+function hooksecurefunc(a, b, c)
+    local tbl, key, fn = a, b, c
+    if type(a) == "string" then tbl, key, fn = _G, a, b end
+    local orig = tbl[key]
+    assert(type(orig) == "function", "hooksecurefunc: " .. tostring(key) .. " is not a function")
+    tbl[key] = function(...) local r = { orig(...) }; fn(...); return unpack(r) end
+end
+function PlaySound() end
+function InterfaceOptions_AddCategory(p) assert(p.name, "options panel without a name") end
+function InterfaceOptionsFrame_OpenToCategory() end
+function InCombatLockdown() return false end
+function UnitAffectingCombat() return false end
+function UnitIsDeadOrGhost() return false end
+function IsShiftKeyDown() return false end
+function GetBindingKey() return nil end
+function GetCoinTextureString(c) return c .. "c" end
+function GetMoney() return 1000000 end
+function GetRepairAllCost() return 0, false end
+function CanMerchantRepair() return false end
+function CanGuildBankRepair() return false end
+function GetInventoryItemDurability() return 100, 100 end
+function GetNumQuestLogEntries() return 0 end
+function ShowUIPanel(f) f:Show() end
+function FauxScrollFrame_Update(f, n, shown) f.count = n end
+function FauxScrollFrame_GetOffset(f) return f.offset or 0 end
+function FauxScrollFrame_SetOffset(f, o) f.offset = o end
+function FauxScrollFrame_OnVerticalScroll(f, offset, height, fn) f.offset = math.floor(offset / height + 0.5); fn() end
+
+-- ── The character ────────────────────────────────────────────────────────────
+PLAYER = { class = "WARRIOR", level = 80, talents = { 51, 15, 5 }, sp = 0, ap = 5200 }
+function UnitClass() return "x", PLAYER.class end
+function UnitLevel() return PLAYER.level end
+function GetNumTalentTabs() return 3 end
+function GetActiveTalentGroup() return 1 end
+function GetTalentTabInfo(tab) return "tab", "icon", PLAYER.talents[tab] end
+function GetSpellBonusHealing() return PLAYER.sp end
+function GetSpellBonusDamage() return PLAYER.sp end
+function UnitAttackPower() return PLAYER.ap, 0, 0 end
+function UnitRangedAttackPower() return PLAYER.ap, 0, 0 end
+function UnitStat(_, i) return 100, 100 + i end
+function UnitArmor() return 500, 700 end
+function UnitDamage() return 40, 60, 0, 0 end
+function UnitRangedDamage() return 1.5, 20, 30 end
+function UnitHealthMax() return 30000 end
+function GetCombatRating() return 50 end
+function IsSpellKnown() return false end
+NAMES = {}
+function GetSpellInfo(id) if type(id) == "string" then return nil end; return NAMES[id] or ("Spell" .. id) end
+
+-- items: id -> { name, quality, ilvl, equipLoc, stats, gems }
+ITEMS = {
+    [1] = { "Plate Helm", 4, 213, "INVTYPE_HEAD", { ITEM_MOD_STRENGTH_SHORT = 60, ITEM_MOD_STAMINA_SHORT = 90, ITEM_MOD_CRIT_RATING_SHORT = 50, ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 40, RESISTANCE0_NAME = 1600, EMPTY_SOCKET_META = 1 } },
+    [2] = { "Great Axe", 4, 213, "INVTYPE_2HWEAPON", { ITEM_MOD_STRENGTH_SHORT = 100, ITEM_MOD_STAMINA_SHORT = 120, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 203.5 } },
+    [3] = { "Caster Ring", 4, 213, "INVTYPE_FINGER", { ITEM_MOD_INTELLECT_SHORT = 50, ITEM_MOD_SPELL_POWER_SHORT = 67, ITEM_MOD_RESILIENCE_RATING_SHORT = 47 } },
+    [4] = { "Melee Ring", 3, 200, "INVTYPE_FINGER", { ITEM_MOD_STRENGTH_SHORT = 40, ITEM_MOD_STAMINA_SHORT = 40, ITEM_MOD_HIT_RATING_SHORT = 30 } },
+    [5] = { "Better Helm", 4, 226, "INVTYPE_HEAD", { ITEM_MOD_STRENGTH_SHORT = 80, ITEM_MOD_STAMINA_SHORT = 110, ITEM_MOD_CRIT_RATING_SHORT = 60, RESISTANCE0_NAME = 1750 } },
+    [6] = { "Shield", 4, 213, "INVTYPE_SHIELD", { ITEM_MOD_STAMINA_SHORT = 60, ITEM_MOD_BLOCK_VALUE_SHORT = 90, RESISTANCE0_NAME = 7000 } },
+    [7] = { "Sword", 4, 213, "INVTYPE_WEAPON", { ITEM_MOD_STRENGTH_SHORT = 40, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 150 } },
+    [8] = { "Hearthstone", 1, 1, "", {} },
+    [9] = { "Uncached Cloak", 4, 213, "INVTYPE_CLOAK", nil },
+    [40111] = { "Epic Gem", 4, 80, "", {} },
+}
+local function ItemId(link) return tonumber(tostring(link):match("item:(%-?%d+)")) end
+function Link(id, affix, gem) return ("|cffa335ee|Hitem:%d:0:%d:0:0:0:%d:0:80|h[%s]|h|r"):format(id, gem or 0, affix or 0, ITEMS[id][1]) end
+function GetItemInfo(link)
+    local item = ITEMS[ItemId(link) or 0]
+    if not item then return nil end
+    return item[1], link, item[2], item[3], 80, "Armor", "Plate", 1, item[4], "icon", 0
+end
+function GetItemStats(link, into)
+    local item = ITEMS[ItemId(link) or 0]
+    if not item or not item[5] then return nil end
+    into = into or {}
+    for k, v in pairs(item[5]) do into[k] = v end
+    return into
+end
+function GetItemGem(link, index)
+    local gem = tonumber(tostring(link):match("item:%-?%d+:%-?%d+:(%-?%d+)"))
+    if index == 1 and gem and gem > 0 then return ITEMS[gem][1], Link(gem) end
+end
+WORN = { [1] = Link(1), [11] = Link(3), [12] = Link(4, 10004), [16] = Link(2, 10024) }
+function GetInventoryItemLink(_, slot) return WORN[slot] end
+
+-- achievements: id -> { name, completed, category, criteria = { { text, done, quantity, required } } }
+ACH = {
+    [30000] = { "Level 10", true, 15101, { { "Reach level 10", true, 1, 1 } } },
+    [30007] = { "Level 80", false, 15101, { { "Reach level 80", false, 0, 1 } } },
+    [30500] = { "Monster Hunter", false, 15211, { { "Kill monsters", false, 250000, 1000000 } } },
+    [30600] = { "Dungeoneer", false, 15160, { { "A", true, 1, 1 }, { "B", true, 1, 1 }, { "C", false, 0, 1 }, { "D", false, 0, 1 } } },
+    [6460] = { "Level 80 (Hardcore I)", false, 15301, { { "x", false, 0, 1 } } },
+    [6461] = { "Level 80 (Hardcore II)", true, 15301, { { "x", true, 1, 1 } } },
+}
+CATS = { [15100] = { "The Journey", -1 }, [15101] = { "Levels", 15100 }, [15210] = { "The Forge", -1 }, [15211] = { "Professions", 15210 },
+    [15160] = { "Dungeons & Raids", -1 }, [15300] = { "Legacy", -1 }, [15301] = { "Legacy levels", 15300 } }
+function GetAchievementInfo(id) local a = ACH[id]; if not a then return nil end; return id, a[1], 10, a[2], 1, 1, 26, "Do the thing: " .. a[1], 0, "icon" .. id end
+function GetAchievementCategory(id) return ACH[id][3] end
+function GetCategoryInfo(id) local c = CATS[id]; return c[1], c[2], 0 end
+function GetAchievementNumCriteria(id) return #ACH[id][4] end
+function GetAchievementCriteriaInfo(id, i) local c = ACH[id][4][i]; assert(c, "criteria index out of range"); return c[1], 0, c[2], c[3], c[4], "", 0, 0, "", i end
+function GetAchievementLink(id) return "[achievement " .. id .. "]" end
+function ChatEdit_InsertLink(link) print("LINK> " .. link) end
+AchievementFrame = CreateFrame("Frame", "AchievementFrame", UIParent); AchievementFrame.shown = false
+function AchievementFrame:Raise() end
+function AchievementFrame_ToggleAchievementFrame() AchievementFrame:Show() end
+function AchievementFrame_SelectAchievement(id) print("OPEN> achievement " .. id) end
+AchievementBonusService = { data = { [30000] = 1.02, [30007] = 1.05, [30500] = 1.05, [30600] = 1.05, [6460] = 1.05, [6461] = 1.1, [99999] = 1.5 } }
+function AchievementBonusService:GetAllBonuses() return self.data end
+
+-- ── The server's interface ───────────────────────────────────────────────────
+RUN = { soulPoints = 12340, soulShards = 85, costNextReset = 3085, costNextResetShards = 21, paidRezAvailable = true,
+    paidRezsUsed = 2, banksUsedWeek = 2, banksMaxWeek = 5, soulPointsMultiplier = 4.3 }
+GRANTED = { ["Spell200008"] = { { spellId = 200008, quality = 0, stack = 1 }, { spellId = 200008, quality = 0, stack = 1 } },
+    ["Spell200435"] = { { spellId = 200435, quality = 2, stack = 1 } }, ["SpellNew"] = { { spellId = 123456789, quality = 3, stack = 1 } } }
+ProjectEbonhold = {
+    PerkDatabase = {},
+    PerkService = {
+        GetGrantedPerks = function() return GRANTED end,
+        GetLockedPerks = function() return { { spellId = 200044, quality = 3, stack = 1 } } end,
+        GetActiveEchoLoadoutRule = function() end,
+    },
+    PlayerRunService = { GetCurrentData = function() return RUN end },
+    PlayerRunUI = { UpdateData = function() end, UpdateBracket = function() end, UpdateGrantedPerks = function() end },
+    Reaper = { gauge = 140, cap = 200, pact = false, harvested = false, received = true, enabled = true },
+    Contracts = { gauge = 140, used = 2, max = 5, price = 50000, received = true, list = {},
+        Heading = function(c) return "[" .. c.level .. "] " .. c.name end },
+    HardmodeService = { GetCurrentDifficulty = function() return 3 end },
+    AffixDatabase = { GetByEnchant = function(id)
+        if id == 10004 then return { name = "Iron Will", classMask = 0 }, {}, 0, 5 end
+        if id == 10024 then return { name = "Arcane Mind", classMask = 128 }, {}, 2, 5 end
+        if id == 10014 then return { name = "Iron Will", classMask = 0 }, {}, 0, 2 end
+    end },
+    IsLegacyRealm = function() return false end,
+}
+utils = { AddShiftHint = function() end }
+
+-- ── Load ─────────────────────────────────────────────────────────────────────
+local function LoadAddon(name, files)
+    local ns = {}
+    for _, f in ipairs(files) do assert(loadfile(ROOT .. "/" .. name .. "/" .. f))(name, ns) end
+    return ns
+end
+local reso
+if WITH_RESONANCE then
+    reso = LoadAddon("Resonance", { "Data.lua", "Core.lua", "Build.lua", "UI.lua" })
+    for id, d in pairs(reso.DATA) do ProjectEbonhold.PerkDatabase[id] = { maxStack = d.n, quality = d.q } end
+    assert(type(Resonance) == "table" and Resonance.BuildTotal, "Resonance did not publish its handle")
+end
+local toc = {}
+for line in io.lines(ROOT .. "/Ebonkit/Ebonkit.toc") do
+    if line:match("%.lua%s*$") then toc[#toc + 1] = strtrim(line) end
+end
+local ns = LoadAddon("Ebonkit", toc)
+Fire("ADDON_LOADED", "Ebonkit"); Fire("ADDON_LOADED", "Resonance")
+Fire("PLAYER_LOGIN")
+Fire("PLAYER_ENTERING_WORLD")
+assert(ns.db and ns.db.score and ns.db.ashes and ns.db.offering, "defaults not applied")
+local function eq(a, b, what) assert(a == b, (what or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a)) end
+local function near(a, b, what) assert(math.abs(a - b) < 0.51, (what or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a)) end
+
+-- ── 1. Gear score ────────────────────────────────────────────────────────────
+print("== gear score (" .. (WITH_RESONANCE and "with" or "without") .. " Resonance)")
+local Score = ns.Score
+-- warrior, protection in the mock talents (51 points in tab 1 = Arms): a melee role
+local helm = Score.ItemScore(Link(1), 1)
+-- 60 str + 90 sta + 50 crit x 1.6 + 40 vers + 1600 armor / 8 x 0.25
+near(helm, 60 + 90 + 80 + 40 + 50, "helm")
+local axe, axeAffix, axeFamily = Score.ItemScore(Link(2, 10024), 16)
+near(axe, 100 + 120 + 203.5 * 14 / 6, "two-hander")
+eq(axeAffix, 0, "an affix of another class"); eq(axeFamily, 2, "affix family")
+local ring, ringAffix = Score.ItemScore(Link(4, 10004), 12)
+near(ring, 40 + 40 + 48, "melee ring"); near(ringAffix, 5 * 2 * 26, "rank V affix")
+local casterRing = Score.ItemScore(Link(3), 11)
+near(casterRing, 50 * 0.15 + 67 / 2 * 0.15 + 47, "caster ring on a warrior")
+eq(Score.ItemScore(Link(9)), nil, "an item the client has not cached")
+local gemmed = Score.ItemScore(Link(1, 0, 40111), 1)
+near(gemmed - helm, 20, "epic gem")
+local gear, ilvl, unread = Score.Gear()
+near(gear, helm + casterRing + ring + ringAffix + axe, "gear total")
+eq(ilvl, math.floor((213 + 213 + 200 + 213) / 16), "average item level"); eq(unread, 0, "unread items")
+-- the same affix twice counts once, the stronger copy
+WORN[13] = Link(4, 10014); Score.Invalidate()
+local gear2 = Score.Gear()
+near(gear2 - gear, ring, "same affix on a second item adds only the item"); WORN[13] = nil
+
+-- ── 2. Build and player score, Torment ───────────────────────────────────────
+Score.Invalidate()
+local s = Score.Summary()
+print(("gear %d (%d%%)  build %d (%d echoes, %s, %d%%)  player %d  torment %d  progress %s"):format(s.gear, s.gearShare * 100, s.build, s.copies,
+    tostring(s.source), s.buildShare * 100, s.player, s.torment, tostring(s.progress)))
+eq(s.copies, 5, "echo copies"); eq(s.source, WITH_RESONANCE and "resonance" or "rarity", "build source")
+assert(s.build > 0 and s.player == s.gear + s.build)
+-- a melee warrior at 80: ordinary gear is 3050 + 400 (weapon) + 310 (plate) = 3760, a typical build
+-- without Resonance 79 picks x 435 points x 0.26 = 8935
+local warrior = { class = "WARRIOR", level = 80, role = "melee", tank = false, unit = 26 }
+local G, B = 3760, 8935
+local function est(g, b, c) return (Score.Torment(G * g, B * b, "rarity", c or warrior)) end
+eq(est(1, 1), 0, "ordinary gear, typical build")
+eq(est(0, 0), 0, "nothing at all")
+eq(est(1.14, 1), 1, "item level 200")
+eq(est(1.28, 1), 2, "Normal raid gear")
+eq(est(1.42, 1), 3, "Torment I-III gear")
+eq(est(1.53, 1.15), 6, "Torment IV-VII gear, a better build")
+eq(est(1.67, 1.2), 9, "Torment VIII-IX gear, a good build")
+eq(est(1.8, 1.3), 14, "Torment X gear, a very good build")
+eq(est(10, 10), 30, "top of the ladder")
+local last = -1
+for i = 0, 60 do
+    local t, progress = Score.Torment(G * (0.5 + i * 0.05), B * (0.8 + i * 0.02), "rarity", warrior)
+    assert(t >= last and t <= 30, "torment not monotonic")
+    assert(progress == nil or (progress >= 0 and progress <= 1), "progress out of range: " .. tostring(progress))
+    if t == 30 then eq(progress, nil, "progress at the top") end
+    last = t
+end
+-- no echo data: the build does not count, the gear alone decides
+local t0, _, _, buildShare = Score.Torment(G * 1.28, 0, nil, warrior); eq(t0, 2, "gear alone"); eq(buildShare, 1, "build share without data")
+-- a caster's ordinary gear has no weapon damage and little armor: the same gear reads higher
+assert(est(1.2, 1, { class = "MAGE", level = 80, role = "caster", tank = false, unit = 26 }) > est(1.2, 1), "caster reference")
+-- a tank's reference carries four times the armor
+assert(est(1.28, 1, { class = "WARRIOR", level = 80, role = "tank", tank = true, unit = 26 }) < est(1.28, 1), "tank reference")
+-- low levels: an ordinary character stays on Normal
+for level = 1, 80, 13 do
+    local c = { class = "ROGUE", level = level, role = "melee", tank = false, unit = 10 + 0.2 * level }
+    eq((Score.Torment(0, 0, "rarity", c)), 0, "no score at level " .. level)
+end
+-- the correction shifts the result; the progress is dropped when the result is pinned at Normal
+local base = est(1.42, 1)
+ns.db.score.offset = 3; eq(est(1.42, 1), base + 3, "correction +3")
+ns.db.score.offset = -10
+local down, downProgress = Score.Torment(G * 1.42, B, "rarity", warrior); eq(down, 0, "correction -10"); eq(downProgress, nil, "progress when pinned")
+ns.db.score.offset = 40; eq(est(1.42, 1), 30, "correction past the top")
+ns.db.score.offset = 0
+-- the server's own table is used when it is there
+ProjectEbonhold.TormentTierData = {}
+for tier = 1, 31 do ProjectEbonhold.TormentTierData[tier] = { scaling = { dungeon_add_hp_mul = 1000 * tier, dungeon_add_melee_mul = 1000 * tier } } end
+eq(est(1.8, 1.3), 0, "a harder server table lowers the estimate")
+ProjectEbonhold.TormentTierData = { { scaling = {} }, { scaling = { dungeon_add_hp_mul = "x" } } }
+eq(est(1.28, 1), 2, "an unreadable server table falls back on the built-in one")
+ProjectEbonhold.TormentTierData = nil
+eq(ns.TormentName(0), "Normal"); eq(ns.TormentName(4), "Torment IV"); eq(ns.TormentName(29), "Torment XXIX"); eq(ns.TormentName(30), "Torment XXX")
+eq(ns.TormentName(40), "Torment XL"); eq(ns.TormentName(94), "Torment XCIV"); eq(ns.TormentName(253), "Torment CCLIII")
+eq(ns.Number(1234567), "1,234,567"); eq(ns.Number(141819904783221), "141,819,904,783,221"); eq(ns.Number(-1500), "-1,500"); eq(ns.Number(999), "999")
+
+-- ── 3. Character sheet and tooltips ──────────────────────────────────────────
+PaperDollFrame:Show(); PaperDollFrame:Fire("OnShow")
+local sheet = assert(EbonkitScoreSheet, "no sheet line")
+print("sheet: " .. sheet.text:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+sheet:Fire("OnEnter"); show(GameTooltip, "sheet tooltip")
+local function tip(tt, link) tt:ClearLines(); tt:AddLine("Item"); tt.item = link; tt:Fire("OnTooltipSetItem"); return tt end
+show(tip(GameTooltip, Link(5)), "a better helm (expect a gain)")
+assert(GameTooltip.lines[2]:find("+", 1, true), "no gain on the better helm")
+tip(GameTooltip, Link(5)); GameTooltip:Fire("OnTooltipSetItem")
+eq(#GameTooltip.lines, 2, "score line added twice")
+show(tip(GameTooltip, Link(1)), "the helm worn (expect no gain)")
+assert(not GameTooltip.lines[2]:find("[+-]%d"), "a gain against itself")
+show(tip(GameTooltip, Link(6)), "a shield while a two-hander is worn (expect no gain)")
+assert(not GameTooltip.lines[2]:find("[+-]%d"))
+show(tip(GameTooltip, Link(7)), "a one-hander against the two-hander")
+show(tip(GameTooltip, Link(4)), "a ring: against the weaker of the two")
+eq(#tip(GameTooltip, Link(8)).lines, 1, "a non-equippable item got a line")
+eq(#tip(GameTooltip, Link(9)).lines, 1, "an uncached item got a line")
+show(tip(ShoppingTooltip1, Link(5)), "comparison tooltip (bare score)")
+ns.db.score.tooltip = false
+eq(#tip(GameTooltip, Link(5)).lines, 1, "tooltip option off"); ns.db.score.tooltip = true
+ns.db.score.sheet = false; ns.Apply(); assert(not sheet:IsShown()); ns.db.score.sheet = true; ns.Apply(); assert(sheet:IsShown())
+SlashCmdList.EBONKIT("score")
+ProjectEbonhold.PlayerRunUI.UpdateGrantedPerks(); Fire("PLAYER_EQUIPMENT_CHANGED"); Fire("UNIT_INVENTORY_CHANGED", "target"); Tick(0.4)
+
+-- ── 4. Soul Ash achievements ─────────────────────────────────────────────────
+print("== Soul Ash achievements")
+SlashCmdList.EBONKIT("ashes")
+local win = assert(EbonkitAshFrame, "no window"); assert(win:IsShown())
+print("summary: " .. win.summary:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+print("multiplier: " .. win.multiplier:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+-- earned: 30000 (+2%) and the Legacy 6461 (+10%); open and countable: 30007, 30500, 30600; the open Legacy one is left out
+assert(win.summary:GetText():find("+12%|r of +27%", 1, true), "wrong totals: " .. win.summary:GetText())
+eq(EbonkitAshScroll.count, 3, "rows listed")
+local function listed()
+    local out = {}
+    for _, f in ipairs(frames) do if f.kind == "Button" and f.entry and f.shown then out[#out + 1] = f.entry.name .. " " .. f.progress:GetText() .. " " .. f.bonus:GetText() end end
+    return table.concat(out, " | ")
+end
+print("closest: " .. listed())
+assert(listed():find("^Dungeoneer 2 / 4"), "closest first")
+EbonkitAshSort3:Fire("OnClick"); print("category: " .. listed()); assert(listed():find("^Dungeoneer"))
+EbonkitAshSort2:Fire("OnClick"); print("biggest: " .. listed())
+EbonkitAshEarned:SetChecked(true); EbonkitAshEarned:Fire("OnClick"); eq(EbonkitAshScroll.count, 5, "rows with the earned ones")
+print("with earned: " .. listed())
+for _, f in ipairs(frames) do
+    if f.kind == "Button" and f.entry and f.shown then f:Fire("OnEnter"); if f.entry.id == 30600 then show(GameTooltip, "row tooltip") end; f:Fire("OnClick") end
+end
+ACH[30007][2] = true; Fire("ACHIEVEMENT_EARNED", 30007); Fire("CRITERIA_UPDATE"); Tick(2.1)
+assert(win.summary:GetText():find("+17%|r of +27%", 1, true), "not refreshed after an achievement: " .. win.summary:GetText())
+EbonkitAshScroll:Fire("OnVerticalScroll", 48)
+ProjectEbonhold.IsLegacyRealm = function() return true end
+Ebonkit.ToggleAshes(); Ebonkit.ToggleAshes(); eq(EbonkitAshScroll.count, 6, "the Legacy realm lists the Legacy ones")
+Ebonkit.ToggleAshes(); assert(not win:IsShown())
+
+-- ── 5. Offering advisor ──────────────────────────────────────────────────────
+print("== offering advisor")
+local panel = assert(EbonkitOfferingFrame, "no panel")
+local function advisor(title)
+    ProjectEbonhold.PlayerRunUI.UpdateData(RUN); Tick(0.6)
+    print("--- " .. title .. (panel:IsShown() and "" or "  (hidden)"))
+    if not panel:IsShown() then return "" end
+    local out = {}
+    for _, key in ipairs({ "run", "bonus", "banks", "risk", "rez", "left", "contract" }) do
+        local line = panel.lines[key]
+        local text = (line.label:GetText() .. ": " .. line.value:GetText()):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub(" ?|T.-|t", "")
+        out[#out + 1] = text; print("   " .. text)
+    end
+    print("   > " .. panel.advice:GetText())
+    return table.concat(out, "\n") .. "\n" .. panel.advice:GetText()
+end
+local text = advisor("bonus at stake")
+assert(text:find("An offering banks: 29,616  204", 1, true), "wrong payout")   -- 12340 x 2.4, 85 x 2.4
+assert(text:find("Lost if you die: 17,276  119", 1, true), "wrong loss")
+assert(text:find("Offerings left: 3 of 5", 1, true) and text:find("+140% is at stake", 1, true))
+ProjectEbonhold.Contracts.list = { { key = "a", kind = 1, state = 2, bonus = 10, name = "Done", level = 10 },
+    { key = "b", kind = 1, state = 1, bonus = 10, name = "Sholazar Basin", level = 72, required = 50, progress = 12, duration = 600, endsAt = now + 452 } }
+text = advisor("a contract held")
+assert(text:find("[72] Sholazar Basin: 12/50  7:3", 1, true) and text:find("You hold a contract worth +10%", 1, true))
+ProjectEbonhold.Contracts.list = {}
+text = advisor("contract gone"); assert(text:find("Contract: none held", 1, true))
+ProjectEbonhold.Reaper.gauge = 200; text = advisor("at the cap"); assert(text:find("at its cap", 1, true))
+ProjectEbonhold.Reaper.gauge = 0; text = advisor("no bonus"); assert(text:find("no bonus to lose", 1, true) and text:find("No bonus yet", 1, true))
+ProjectEbonhold.Reaper.enabled = false; text = advisor("no bonus, a realm without the Reaper"); assert(text:find("No bonus: an offering", 1, true))
+ProjectEbonhold.Reaper.enabled = true
+RUN.banksUsedWeek = 5; text = advisor("no offering left"); assert(text:find("Offerings left: 0 of 5  back in", 1, true) and text:find("No offering left this week", 1, true))
+RUN.banksUsedWeek = 2; RUN.paidRezAvailable = false; text = advisor("cannot pay a resurrection"); assert(text:find("the run cannot pay it", 1, true))
+RUN.soulPoints, RUN.soulShards = 141819904783221, 0; ProjectEbonhold.Reaper.gauge = 400; ProjectEbonhold.Reaper.cap = 400
+text = advisor("huge amounts"); assert(text:find("An offering banks: 709,099,523,916,105", 1, true), "big numbers")
+ProjectEbonhold.FormatCompact = function(n) return string.format("%.1fT", n / 1e12) end
+text = advisor("huge amounts, shortened like the server does"); assert(text:find("An offering banks: 709.1T  0", 1, true), "compact numbers")
+ProjectEbonhold.Reaper.harvested = true; text = advisor("harvested"); assert(text:find("harvested", 1, true)); ProjectEbonhold.Reaper.harvested = false
+RUN = {}; advisor("no run data"); assert(not panel:IsShown())
+RUN = { soulPoints = 0, soulShards = 0 }; ProjectEbonhold.Reaper.received = false; ProjectEbonhold.Contracts.received = false
+text = advisor("a run the server said little about"); assert(text:find("Nothing to bank yet", 1, true) and text:find("Offerings left: not known yet", 1, true) and text:find("Resurrection: not known yet", 1, true))
+panel:Fire("OnEnter"); show(GameTooltip, "panel tooltip")
+SlashCmdList.EBONKIT("offering"); assert(not panel:IsShown() and not ns.db.offering.enabled)
+Ebonkit.ToggleOffering(); Tick(0.6); assert(panel:IsShown())
+ns.db.offering.hideInCombat = true; InCombatLockdown = function() return true end; Fire("PLAYER_REGEN_DISABLED"); Tick(0.6); assert(not panel:IsShown())
+InCombatLockdown = function() return false end; Fire("PLAYER_REGEN_ENABLED"); Tick(0.6); assert(panel:IsShown())
+panel:Fire("OnDragStart"); panel:Fire("OnDragStop"); assert(ns.db.offering.pos)
+
+-- ── 6. Options and the rest ──────────────────────────────────────────────────
+print("== options")
+EbonkitOptionsPanel2:Show(); EbonkitOptionsPanel2:Fire("OnShow"); EbonkitOptionsPanel:Show(); EbonkitOptionsPanel:Fire("OnShow")
+local clicked = 0
+for _, f in ipairs(frames) do
+    if type(f.name) == "string" and f.name:match("^EbonkitOption%d+$") then
+        if f.kind == "CheckButton" then f:SetChecked(not f:GetChecked()); f:Fire("OnClick"); f:SetChecked(not f:GetChecked()); f:Fire("OnClick"); clicked = clicked + 1
+        elseif f.kind == "Slider" then local v = f:GetValue(); f:SetValue(v); clicked = clicked + 1
+        elseif f.kind == "Button" then f:Fire("OnClick"); clicked = clicked + 1 end
+    end
+end
+print("controls exercised: " .. clicked)
+for _, cmd in ipairs({ "help", "status", "lock", "unlock", "bar", "bar", "reset", "ashes", "ashes", "score", "" }) do SlashCmdList.EBONKIT(cmd) end
+for i = 1, 20 do Tick(0.5) end
+print("MOCK RUN OK")

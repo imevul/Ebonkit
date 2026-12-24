@@ -1,0 +1,13 @@
+## Interface: 30300
+## Title: Ebonkit
+## Notes: Small utilities for Project Ebonhold: auto-repair, "The Whole Board" turn-in and pick-up, and a hotbar for the Toolbelt.
+## Author: Imevul
+## Version: 1.0.0
+## OptionalDeps: ProjectEbonhold
+## SavedVariables: EbonkitDB
+
+Core.lua
+Repair.lua
+Board.lua
+Bar.lua
+Options.lua

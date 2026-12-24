@@ -1,0 +1,29 @@
+<Bindings>
+	<Binding name="EBONKIT_BANK" header="EBONKIT">
+		Ebonkit.Use("bank")
+	</Binding>
+	<Binding name="EBONKIT_GUILDBANK">
+		Ebonkit.Use("guildBank")
+	</Binding>
+	<Binding name="EBONKIT_MAIL">
+		Ebonkit.Use("mail")
+	</Binding>
+	<Binding name="EBONKIT_AUCTION">
+		Ebonkit.Use("auction")
+	</Binding>
+	<Binding name="EBONKIT_CALLBOARD">
+		Ebonkit.Use("callboard")
+	</Binding>
+	<Binding name="EBONKIT_ANVIL">
+		Ebonkit.Use("anvil")
+	</Binding>
+	<Binding name="EBONKIT_FORGE">
+		Ebonkit.Use("forge")
+	</Binding>
+	<Binding name="EBONKIT_VENDOR">
+		Ebonkit.Use("vendor")
+	</Binding>
+	<Binding name="EBONKIT_LOOT">
+		Ebonkit.Use("loot")
+	</Binding>
+</Bindings>

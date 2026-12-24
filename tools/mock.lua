@@ -737,6 +737,12 @@ do
     local asks = #POPUPS
     Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^28~12~12~-200~-200~0~Elwynn Forest~Place B", "WHISPER", "Mate"); eq(#POPUPS, asks, "the list asked for again needs no yes"); eq(#db.known, 2)
     Fire("CHAT_MSG_ADDON", "EbonkitFV1", "E~4", "WHISPER", "Mate"); Tick(0.3); eq(#SENT, 1, "asked a third time")
+    -- a list that comes by itself from outside the group is quiet unless it brings something
+    local quiet = #chat
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^28~12~12~-200~-200~0~Elwynn Forest~Place B", "WHISPER", "Mate"); Fire("CHAT_MSG_ADDON", "EbonkitFV1", "E~1", "WHISPER", "Mate"); eq(#chat, quiet, "a line for a list with nothing new")
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^28~12~12~-200~-200~0~Elwynn Forest~Place B", "PARTY", "Mate"); Fire("CHAT_MSG_ADDON", "EbonkitFV1", "E~1", "PARTY", "Mate"); eq(#chat, quiet + 1, "a group member's list says nothing")
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^28~13~13~-300~-300~0~Elwynn Forest~Place C", "WHISPER", "Mate"); Fire("CHAT_MSG_ADDON", "EbonkitFV1", "E~1", "WHISPER", "Mate"); eq(#chat, quiet + 2, "a new place says nothing")
+    assert(chat[#chat]:find("1 new to you", 1, true), chat[#chat]); table.remove(db.known)
     -- the other side: somebody who got the list asks for it again
     SENT = {}; PARTY = 2; EbonkitFrostveilShareGroup:Fire("OnClick"); for i = 1, 20 do Tick(0.3) end
     local first = #SENT; assert(first >= 2 and SENT[first][2]:find("^E~5~%d+%.%d+%.%d+$"), SENT[first][2])

@@ -421,7 +421,10 @@ end
 local trusted, waiting, tally = {}, {}, {}
 local askedAgain, resent = {}, {}
 
-local function Take(sender, text)
+-- loud: say what a list brought even when nothing in it is new (a group member's list, or one
+-- the player said yes to). Lists that come by themselves from strangers only speak when they
+-- bring something, or chat fills up once many players have the addon.
+local function Take(sender, text, loud)
     local kind = text:sub(1, 1)
     Count("got", kind)
     if kind == "F" then
@@ -451,7 +454,9 @@ local function Take(sender, text)
         local declared = tonumber(text:match("^E~(%d+)")) or t.got
         SeenVersion(text:match("^E~%d+~([%d%.]+)$"))
         stats.lists[#stats.lists + 1] = sender .. " " .. t.got .. "/" .. declared
-        if t.got > 0 or declared > 0 then
+        local short = t.got < declared
+        if short and (not askedAgain[sender] or GetTime() - askedAgain[sender] > RESEND_WINDOW) then loud = loud or t.new > 0 end
+        if (t.got > 0 or declared > 0) and (loud or t.new > 0) then
             local line = "|cffffd100" .. sender .. "|r shared " .. declared .. " Frostveil Gift place(s): " .. t.new .. " new to you."
             if t.got < declared then
                 line = line .. " Only " .. t.got .. " arrived"
@@ -466,6 +471,11 @@ local function Take(sender, text)
                 end
             end
             ns.Print(line)
+        elseif short and (not askedAgain[sender] or GetTime() - askedAgain[sender] > RESEND_WINDOW) then
+            -- quietly: nothing new so far, but the rest of the list may hold something
+            askedAgain[sender] = GetTime()
+            trusted[sender] = true
+            Send("R", "WHISPER", sender)
         end
     elseif kind == "R" then
         -- somebody did not get the whole list: once more, slower, to them alone
@@ -486,7 +496,7 @@ StaticPopupDialogs["EBONKIT_FROSTVEIL_SHARE"] = {
         trusted[sender] = true
         local list = waiting[sender] or {}
         waiting[sender] = nil
-        for _, text in ipairs(list) do Take(sender, text) end
+        for _, text in ipairs(list) do Take(sender, text, true) end
     end,
     OnCancel = function(self, sender)
         waiting[sender] = nil
@@ -499,7 +509,7 @@ function M.OnAddonMessage(prefix, text, channel, sender)
     if prefix ~= PREFIX or type(text) ~= "string" or type(sender) ~= "string" then return end
     if not DB() or sender == UnitName("player") then return end
     if channel == "PARTY" or channel == "RAID" then
-        Take(sender, text)
+        Take(sender, text, true)
     elseif channel == "WHISPER" then
         if text == "R" or trusted[sender] then
             Take(sender, text)

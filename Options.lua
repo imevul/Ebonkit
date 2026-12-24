@@ -245,6 +245,13 @@ reset:SetScript("OnClick", function()
     Changed()
 end)
 
+-- Minimap button
+Header("Minimap button", -340)
+Check("Show the button", COL[1], -358,
+    function() return ns.db.minimap.show end,
+    function(v) ns.db.minimap.show = v end,
+    "A button on the minimap. Click: the Frostveil tracker. Shift-click: the Soul Ash achievements. Right-click: these options. Drag it to move it around the minimap.")
+
 -- ── Second page ──────────────────────────────────────────────────────────────
 page = panel2
 
@@ -335,7 +342,15 @@ Header("Frostveil Gifts", -416)
 ActionButton("Open the tracker", COL[1], -434, 150, function()
     if ns.ToggleFrostveil then ns.ToggleFrostveil() end
 end)
-Note("Where you opened Frostveil Gifts and Presents, by zone, with the server's count of the gifts found. Also /ebonkit frostveil, or a key under Key Bindings.", -464)
+Check("Share in a group", COL[2], -432,
+    function() return ns.db.frostveil.auto end,
+    function(v) ns.db.frostveil.auto = v end,
+    "Tells your party or raid where each gift you open was, and sends the whole list to your party when somebody joins it. Only players with Ebonkit receive it. Places others send you are taken whatever this says.")
+Check("Share with everyone", COL[3], -432,
+    function() return ns.db.frostveil.channel end,
+    function(v) ns.db.frostveil.channel = v end,
+    "Joins a hidden chat channel that every Ebonkit with this box ticked shares. Each gift you open is told there, you are told of the others' finds, and when you log in one of them sends you a list. Anybody can write to that channel: a place can be wrong, right-click it in the tracker to forget it.")
+Note("Where you opened Frostveil Gifts and Presents, and the gifts other Ebonkit users told you of that you have not taken. /ebonkit frostveil opens it, /ebonkit share <name> sends your places to a player.", -464)
 
 page = panel
 

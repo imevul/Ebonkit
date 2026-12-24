@@ -114,7 +114,33 @@ function SetMapToCurrentZone() end
 function GetCurrentMapAreaID() return 28 end
 function GetPlayerMapPosition() return MAPPOS[1], MAPPOS[2] end
 WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent); WorldMapFrame:Hide()
-function EbonholdGetPlayerPosition() return -9460.4, 62.1, 56.9, 1.2 end
+function EbonholdGetPlayerPosition() return -9000 + MAPPOS[1] * 1000, MAPPOS[2] * 1000, 56.9, 1.2 end
+PARTY, RAID, SENT = 0, 0, {}
+function GetNumPartyMembers() return PARTY end
+function GetNumRaidMembers() return RAID end
+function SendAddonMessage(prefix, text, channel, target)
+    assert(type(prefix) == "string" and #prefix <= 16 and type(text) == "string", "SendAddonMessage: bad arguments")
+    assert(#prefix + #text <= 254, "SendAddonMessage: " .. (#prefix + #text) .. " bytes")
+    assert(channel == "PARTY" or channel == "RAID" or (channel == "WHISPER" and type(target) == "string" and target ~= ""), "SendAddonMessage: bad channel")
+    SENT[#SENT + 1] = { prefix, text, channel, target }
+end
+CHANNELS, SAID, FILTERS = {}, {}, {}
+function GetChannelName(name) return CHANNELS[name] or 0, name end
+function JoinChannelByName(name) CHANNELS[name] = 5 end
+function LeaveChannelByName(name) CHANNELS[name] = nil end
+function SendChatMessage(text, kind, language, id)
+    assert(type(text) == "string" and #text <= 255 and not text:find("[|%c]"), "SendChatMessage: bad text")
+    assert(kind == "CHANNEL" and id == 5, "SendChatMessage: bad target")
+    SAID[#SAID + 1] = text
+end
+function ChatFrame_AddMessageEventFilter(event, fn) assert(type(fn) == "function"); FILTERS[event] = fn end
+Minimap = CreateFrame("Frame", "Minimap", UIParent)
+function Minimap:GetCenter() return 800, 600 end
+function Minimap:GetEffectiveScale() return 1 end
+function GetCursorPosition() return 900, 600 end
+StaticPopupDialogs = {}
+POPUPS = {}
+function StaticPopup_Show(which, text) local d = { which = which, text = text }; POPUPS[#POPUPS + 1] = d; return d end
 function GetRealmName() return "Roguelite - Fresh I" end
 local function Tooltip(name)
     local t = CreateFrame("GameTooltip", name, UIParent)
@@ -607,9 +633,9 @@ do
     print("presents: " .. win.presents:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
     print("fortune: " .. win.fortune:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
     print("rows: " .. rowsText())
-    assert(win.gifts:GetText():find("39|r of 605", 1, true) and win.gifts:GetText():find("566 left, 2 with a known place", 1, true))
-    assert(rowsText():find("^%- Stormwind City  %(you are here%) %[1 gift, 6 presents%]"), "the current zone first")
-    assert(rowsText():find("Goldshire  42.1, 65.3 [#38", 1, true) and rowsText():find("Found before Ebonkit kept track [37 gifts]", 1, true))
+    assert(win.gifts:GetText():find("39|r of 605", 1, true) and win.gifts:GetText():find("(2 with a known place)", 1, true))
+    assert(rowsText():find("^%- Stormwind City  %(you are here%) %[1 taken, 6 presents%]"), "the current zone first")
+    assert(rowsText():find("Goldshire  42.1, 65.3 [taken", 1, true) and rowsText():find("Found before Ebonkit kept track [37 gifts]", 1, true))
     eq(EbonkitFrostveilScroll.count, 6, "rows")
     for _, f in ipairs(frames) do
         if f.kind == "Button" and f.entry and f.shown and f.left then f:Fire("OnEnter"); if f.entry.spot then show(GameTooltip, "presents tooltip") end end
@@ -618,9 +644,121 @@ do
         if f.kind == "Button" and f.entry and f.entry.header and f.entry.zone == "Stormwind City" then f:Fire("OnClick"); break end
     end
     eq(EbonkitFrostveilScroll.count, 4, "a folded zone")
-    WorldMapFrame:Show(); sys("Frostveil Gift opened. Gifts found: 40 / 605."); WorldMapFrame:Hide()
+    MAPPOS = { 0.3, 0.3 }; WorldMapFrame:Show(); sys("Frostveil Gift opened. Gifts found: 40 / 605."); WorldMapFrame:Hide()
     eq(ns.db.frostveil.gifts[3].x, nil, "no map position taken while the world map is open"); eq(ns.db.frostveil.gifts[3].z, "Stormwind City")
     Fire("ZONE_CHANGED_NEW_AREA"); EbonkitFrostveilScroll:Fire("OnVerticalScroll", 18)
+    -- sharing: this character's list goes out, comes back to a second player, who has taken one of them
+    EbonkitFrostveilFilter1:Fire("OnClick")   -- back to the top of the list
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.entry and f.shown and f.entry.header and f.entry.zone == "Stormwind City" then f:Fire("OnClick"); break end
+    end
+    local db = ns.db.frostveil
+    SENT = {}; SlashCmdList.EBONKIT("share lodmage"); Tick(0.3); Tick(0.3); Tick(0.3)
+    assert(#SENT >= 2 and SENT[1][3] == "WHISPER" and SENT[1][4] == "Lodmage" and SENT[#SENT][2] == "E~3", "whole list not sent")
+    print("wire: " .. SENT[1][2])
+    local wire = SENT
+    local mine = db.gifts
+    db.gifts, db.known, db.found = { { n = 1, t = 1, z = "Elwynn Forest", s = "Goldshire", m = 28, x = 42.3, y = 65.2, wx = -8575, wy = 650, wz = 57 } }, {}, 1
+    -- a stranger's whisper waits for a yes
+    for _, m in ipairs(wire) do Fire("CHAT_MSG_ADDON", m[1], m[2], "WHISPER", "Giver") end
+    eq(#db.known, 0, "taken before the player said yes"); eq(#POPUPS, 1, "asked once")
+    StaticPopupDialogs.EBONKIT_FROSTVEIL_SHARE.OnAccept(POPUPS[1], POPUPS[1].data)
+    eq(#db.known, 2, "two of the three are new: the Goldshire one is already taken")
+    for _, m in ipairs(wire) do Fire("CHAT_MSG_ADDON", m[1], m[2], "WHISPER", "Giver") end
+    eq(#db.known, 2, "the same list again adds nothing"); eq(#POPUPS, 1, "not asked again")
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^28~10~10~~~~Elwynn Forest~", "WHISPER", "Refused")
+    StaticPopupDialogs.EBONKIT_FROSTVEIL_SHARE.OnCancel(POPUPS[2], POPUPS[2].data)
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^28~10~10~~~~Elwynn Forest~", "WHISPER", "Refused"); eq(#db.known, 2, "a refused sender"); eq(#POPUPS, 2)
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^garbage^~~~~~~~^28~900~x~~~~Zone~", "PARTY", "Mate"); eq(#db.known, 3, "bad fields dropped, the place kept by its zone")
+    table.remove(db.known)
+    Fire("CHAT_MSG_ADDON", "Other", "G^28~10~10~~~~Elwynn Forest~", "PARTY", "Mate"); eq(#db.known, 2, "another addon's prefix")
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^28~10~10~~~~Elwynn Forest~", "PARTY", UnitName("player")); eq(#db.known, 2, "my own message")
+    -- a party member's find comes in without asking, and says so once
+    local from = #chat + 1
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "F^28~55.5~20.1~-9100~300~60~Elwynn Forest~Northshire", "PARTY", "Mate")
+    eq(#db.known, 3); assert(chat[#chat]:find("Mate found a Frostveil Gift you have not taken: Elwynn Forest, Northshire (55.5, 20.1)", 1, true), "no line for a find")
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "F^28~55.6~20.0~-9102~301~60~Elwynn Forest~Northshire", "PARTY", "Mate")
+    eq(#db.known, 3, "the same gift from a step further")
+    -- filters
+    assert(win:IsShown())
+    print("all: " .. rowsText())
+    EbonkitFrostveilFilter3:Fire("OnClick"); print("not taken: " .. rowsText())
+    eq(EbonkitFrostveilScroll.count, 5, "two zones, three places"); assert(not rowsText():find("taken 12", 1, true))
+    EbonkitFrostveilFilter2:Fire("OnClick"); print("taken: " .. rowsText())
+    assert(rowsText():find("Goldshire") and not rowsText():find("not taken %- from"))
+    EbonkitFrostveilFilter1:Fire("OnClick")
+    assert(win.gifts:GetText():find("3 known, not taken", 1, true), win.gifts:GetText())
+    -- opening one of them here takes it off the list of the ones not taken
+    ZONE, SUBZONE, MAPPOS = "Elwynn Forest", "Northshire", { 0.556, 0.2 }
+    local keep = EbonholdGetPlayerPosition; EbonholdGetPlayerPosition = function() return -9098, 297, 61, 0 end
+    PARTY = 2; SENT = {}
+    sys("Frostveil Gift opened. Gifts found: 2 / 605."); Tick(0.3)
+    eq(#db.known, 2, "taken now"); eq(#db.gifts, 2)
+    eq(#SENT, 1, "the find told to the party"); eq(SENT[1][3], "PARTY"); assert(SENT[1][2]:find("^F%^28~55.6~20~%-9098~297~61~Elwynn Forest~Northshire$"), SENT[1][2])
+    EbonholdGetPlayerPosition = keep
+    -- right-click forgets a place
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.entry and f.shown and f.entry.open and not f.entry.header then f:Fire("OnEnter"); f:Fire("OnClick", "RightButton"); break end
+    end
+    eq(#db.known, 1, "forgotten")
+    -- somebody joins the party: the whole list, once
+    SENT = {}; PARTY = 3; Fire("PARTY_MEMBERS_CHANGED"); for i = 1, 16 do Tick(0.5) end
+    assert(#SENT >= 2 and SENT[#SENT][2] == "E~3" and SENT[1][3] == "PARTY", "list not sent to the new member")
+    SENT = {}; PARTY = 4; Fire("PARTY_MEMBERS_CHANGED"); for i = 1, 16 do Tick(0.5) end; eq(#SENT, 0, "sent again too soon")
+    db.auto = false; sys("Frostveil Gift opened. Gifts found: 3 / 605."); Tick(0.3); eq(#SENT, 0, "auto-share off"); db.auto = true
+    RAID = 10; EbonkitFrostveilShareGroup:Fire("OnClick"); for i = 1, 8 do Tick(0.3) end; eq(SENT[1][3], "RAID", "the Group button")
+    PARTY, RAID = 0, 0; SENT = {}; EbonkitFrostveilShareGroup:Fire("OnClick"); Tick(0.3); eq(#SENT, 0, "no group")
+    UNITS.target = { name = "Friend", player = true }; EbonkitFrostveilShareName:SetText(""); EbonkitFrostveilShare:Fire("OnClick"); for i = 1, 8 do Tick(0.3) end
+    eq(SENT[1][4], "Friend", "shared with the target"); UNITS.target = nil
+    -- a long list stays inside the message size (SendAddonMessage in this mock checks it)
+    for i = 1, 300 do db.known[#db.known + 1] = { z = "A Zone With A Rather Long Name " .. i, s = "And A Subzone Name Just As Long", m = 4000 + i, x = 12.3, y = 45.6, wx = -12345, wy = -12345, wz = 1234 } end
+    SENT = {}; EbonkitFrostveilShareName:SetText("Lodmage"); EbonkitFrostveilShare:Fire("OnClick"); for i = 1, 400 do Tick(0.3) end
+    assert(SENT[#SENT][2] == "E~" .. (#db.gifts + #db.known), "long list not finished: " .. SENT[#SENT][2]); print("messages for " .. (#db.gifts + #db.known) .. " places: " .. #SENT)
+    for i = 1, 300 do table.remove(db.known) end
+    db.known = {}; db.gifts = mine
+    -- the realm-wide channel: off until asked for, joined some seconds after login, hidden from chat
+    local hadPlayer = UNITS.player; UNITS.player = UNITS.player or { name = "Myself", player = true }
+    local function channel(text, sender) Fire("CHAT_MSG_CHANNEL", text, sender, "", "5. EbonkitFrostveil", "", "", 0, 5, "EbonkitFrostveil") end
+    for i = 1, 50 do Tick(0.5) end
+    eq(GetChannelName("EbonkitFrostveil"), 0, "joined without being asked")
+    channel("EKF1:F^28~70~70~-1~-1~0~Elwynn Forest~Far", "Stranger"); eq(#db.known, 0, "listened with the channel off")
+    db.channel = true; Ebonkit.Apply(); eq(GetChannelName("EbonkitFrostveil"), 5, "not joined")
+    SAID = {}; for i = 1, 14 do Tick(0.5) end; eq(SAID[1], "EKF1:Q", "no question after joining")
+    assert(FILTERS.CHAT_MSG_CHANNEL(nil, "CHAT_MSG_CHANNEL", "x", "y", "", "", "", "", 0, 5, "EbonkitFrostveil") == true, "channel lines shown in chat")
+    assert(not FILTERS.CHAT_MSG_CHANNEL(nil, "CHAT_MSG_CHANNEL", "x", "y", "", "", "", "", 0, 1, "General"), "another channel hidden")
+    channel("[Torment X] EKF1:F^28~70~70~-1~-1~0~Elwynn Forest~Far", "Stranger"); eq(#db.known, 1, "a find from the channel")
+    channel("hello there", "Stranger"); channel("EKF1:F^28~71~71~-50~-50~0~Elwynn Forest~Far", UnitName("player")); eq(#db.known, 1)
+    -- the answer to my question makes its sender's whisper welcome
+    local popups = #POPUPS
+    channel("EKF1:A~" .. UnitName("player"), "Helper")
+    Fire("CHAT_MSG_ADDON", "EbonkitFV1", "G^28~80~80~-500~-500~0~Elwynn Forest~Farther", "WHISPER", "Helper"); Fire("CHAT_MSG_ADDON", "EbonkitFV1", "E~1", "WHISPER", "Helper")
+    eq(#db.known, 2, "the answered list"); eq(#POPUPS, popups, "asked although it answers my question")
+    -- somebody else asks: I answer once, unless another was quicker
+    SAID, SENT = {}, {}; channel("EKF1:Q", "Newcomer"); channel("EKF1:A~Newcomer", "Quicker"); for i = 1, 40 do Tick(0.5) end
+    eq(#SAID, 0, "answered after somebody else"); eq(#SENT, 0)
+    channel("EKF1:Q", "Second"); for i = 1, 60 do Tick(0.5) end
+    eq(SAID[1], "EKF1:A~Second", "no answer"); assert(#SENT >= 2 and SENT[1][3] == "WHISPER" and SENT[1][4] == "Second", "list not whispered")
+    SAID, SENT = {}, {}; channel("EKF1:Q", "Third"); for i = 1, 30 do Tick(0.5) end; eq(#SAID, 0, "answered twice in half a minute")
+    -- my own find goes to the channel
+    ZONE, SUBZONE, MAPPOS = "Westfall", "Sentinel Hill", { 0.5, 0.5 }; SAID = {}
+    sys("Frostveil Gift opened. Gifts found: 41 / 605."); Tick(0.3)
+    assert(SAID[1] and SAID[1]:find("^EKF1:F%^28~50~50~"), "find not told on the channel")
+    db.channel = false; Ebonkit.Apply(); eq(GetChannelName("EbonkitFrostveil"), 0, "channel not left")
+    UNITS.player = hadPlayer
+    db.known = {}
+    -- the client hides the window on a change of zone: it comes back; a close by the player stays
+    assert(win:IsShown()); win:Hide(); Tick(1); Fire("PLAYER_ENTERING_WORLD"); assert(win:IsShown(), "not back after a loading screen")
+    Fire("ZONE_CHANGED_NEW_AREA"); Tick(0.5); win:Hide(); Tick(0.2); assert(win:IsShown(), "not back when hidden right after the zone changed")
+    Tick(2); win:Hide(); for i = 1, 30 do Tick(0.5) end; Fire("ZONE_CHANGED_NEW_AREA"); assert(not win:IsShown(), "back long after it was hidden")
+    Ebonkit.ToggleFrostveil(); assert(win:IsShown()); Ebonkit.ToggleFrostveil(); Fire("PLAYER_ENTERING_WORLD"); assert(not win:IsShown(), "back after the player closed it")
+    Ebonkit.ToggleFrostveil()
+    -- minimap button
+    local mini = assert(EbonkitMinimapButton, "no minimap button"); assert(mini:IsShown())
+    mini:Fire("OnEnter"); show(GameTooltip, "minimap tooltip")
+    mini:Fire("OnClick", "LeftButton"); assert(not win:IsShown(), "click does not toggle the tracker"); mini:Fire("OnClick", "LeftButton"); assert(win:IsShown())
+    mini:Fire("OnClick", "RightButton")
+    mini:Fire("OnDragStart"); mini:Fire("OnUpdate", 0.1); mini:Fire("OnDragStop"); near(ns.db.minimap.angle, 0, "dragged to the east")
+    SlashCmdList.EBONKIT("minimap"); assert(not mini:IsShown()); SlashCmdList.EBONKIT("minimap"); assert(mini:IsShown())
     Ebonkit.ToggleFrostveil(); assert(not win:IsShown())
     sys("Frostveil Present opened: 1 Frostflake.")   -- with the window closed
 end

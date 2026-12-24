@@ -40,8 +40,16 @@ ns.defaults = {
         players = {},        -- [realm][name] = { max, last, at }
     },
     frostveil = {
-        gifts    = {},       -- { n, t, z, s, m, x, y, wx, wy, wz, c }: one per gift, where it was opened
+        channel  = false,    -- the realm-wide channel: finds told to, and taken from, everybody with Ebonkit
+        auto     = true,     -- tell the group of each gift found, and a new party member the whole list
+        filter   = "all",    -- all | taken | open
+        gifts    = {},       -- { n, t, z, s, m, x, y, wx, wy, wz, c }: one per gift taken, where it was opened
+        known    = {},       -- { z, s, m, x, y, wx, wy, wz, from, t }: gifts other players told of, not taken here
         presents = {},       -- [zone .. "\031" .. subzone] = { z, s, n, t, r = { [reward] = quantity }, ... }
+    },
+    minimap = {
+        show  = true,
+        angle = 215,         -- degrees around the minimap
     },
     ashes = {
         sort   = "closest",  -- closest | biggest | category
@@ -177,6 +185,12 @@ SlashCmdList["EBONKIT"] = function(msg)
         if ns.SeenReport then ns.SeenReport(seen) end
         return
     end
+    local share = msg:match("^share%s*(.*)$")
+    if share then
+        -- chat lower-cases what is typed: names are written with a capital
+        if ns.FrostveilShare then ns.FrostveilShare(share:sub(1, 1):upper() .. share:sub(2)) end
+        return
+    end
     local bar = ns.db.bar
     if msg == "lock" then
         bar.locked = true
@@ -199,11 +213,13 @@ SlashCmdList["EBONKIT"] = function(msg)
     elseif msg == "ashes" or msg == "ash" then
         if ns.ToggleAshes then ns.ToggleAshes() end
         return
+    elseif msg == "minimap" then
+        ns.db.minimap.show = not ns.db.minimap.show
     elseif msg == "offering" then
         ns.db.offering.enabled = not ns.db.offering.enabled
     elseif msg == "help" then
-        ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | frostveil - where you opened Frostveil Gifts and Presents | offering - show or hide the offering advisor")
-        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | status - what The Whole Board automation saw")
+        ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | frostveil - Frostveil Gifts and Presents, taken and not | share <name> - send your gift places to a player | offering - show or hide the offering advisor")
+        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
         return
     else
         if ns.OpenOptions then ns.OpenOptions() end

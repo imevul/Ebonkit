@@ -47,7 +47,19 @@ For somebody else only the gear can be read (by inspecting), not the echoes. Wha
 
 ## Frostveil Gifts
 
-During the Frostveil event the server says in chat when you open a Frostveil Gift ("Gifts found: 14 / 605") or a Frostveil Present. Ebonkit writes down where you stood each time, and `/ebonkit frostveil` (or a key under Key Bindings) opens a window with those places by zone: each gift with its subzone, map coordinates and time, and the places presents were opened at with what came out of them. The header has the server's count of gifts found, the presents opened and the Frostveil Fortune bonus. Neither the client nor the server says where the remaining gifts are, so they can only be counted, and gifts found before Ebonkit was watching show as a number without a place. The list is kept for the account. Nothing is sent to the server.
+During the Frostveil event the server says in chat when you open a Frostveil Gift ("Gifts found: 14 / 605") or a Frostveil Present. Ebonkit writes down where you stood each time, and `/ebonkit frostveil` (the minimap button, or a key under Key Bindings) opens a window with those places by zone: each gift with its subzone, map coordinates and time, and the places presents were opened at with what came out of them. The header has the server's count of gifts found, the presents opened and the Frostveil Fortune bonus. The window stays open through a change of zone.
+
+Neither the client nor the server says where the remaining gifts are. The only way to know of one is another player: Ebonkit users can pass their gift places to each other, and a place you were given that is not near one of your own gifts shows as **not taken**. The buttons All / Taken / Not taken filter the list. Opening a gift you were told of moves it to the taken ones; right-click a place to forget it.
+
+- **Share** (the box and button in the window, or `/ebonkit share <name>`, or your target when the box is empty) sends everything you know to one player. They are asked before anything is taken.
+- **Group** sends it to your party or raid. With "Share in a group" on (the default), each gift you open is told to your group at once, and your party gets the whole list when somebody joins it.
+- **Share with everyone** (off by default) joins a hidden chat channel shared by every Ebonkit that has it on: finds are told there as they happen, and when you log in one of the others sends you a list. Anybody can write to a chat channel, so a place from there can be wrong.
+
+A gift has no id the client can see, so two places count as the same gift when they are within about 12 yards (or 0.4 on the zone map when world coordinates are missing). A place is where the player stood, not the gift's exact spot. Gifts you found before Ebonkit was watching show as a number without a place, and such a gift can still appear as "not taken" when somebody shares it. The list is kept for the account. Nothing is sent to the server's own interface.
+
+## Minimap button
+
+Click: the Frostveil tracker. Shift-click: the Soul Ash achievements. Right-click: the options. Drag it around the minimap. `/ebonkit minimap` or the options hide it.
 
 ## Soul Ash achievements
 

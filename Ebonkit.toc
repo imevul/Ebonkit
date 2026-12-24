@@ -2,7 +2,7 @@
 ## Title: Ebonkit
 ## Notes: Small utilities for Project Ebonhold: auto-repair, "The Whole Board", a Toolbelt hotbar, gear and player score, Soul Ash achievements, an offering advisor and a Frostveil Gift tracker.
 ## Author: Imevul
-## Version: 1.6.0
+## Version: 1.7.0
 ## OptionalDeps: ProjectEbonhold, Resonance
 ## SavedVariables: EbonkitDB
 

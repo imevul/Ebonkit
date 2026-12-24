@@ -68,6 +68,10 @@ Presents are boxes in the world like gifts, opened once each; they raise Frostve
 - A list that arrives short is asked for again once, by itself. A find is told twice on the channel, and every quarter of an hour Ebonkit asks the channel whether somebody knows more places than you do.
 - `/ebonkit frostveil status` shows what the sharing sent and received this session.
 
+### Finds from Frostveil Finder
+
+[Frostveil Finder](https://github.com/myAgentic/Moophistos-Addons) is another addon for the same gifts. Its players tell their finds in the chat channel "Frostveil". Ebonkit joins that channel and takes those gifts and presents into your list; with the server interface's map borders they get world coordinates, so the arrow works for them. Its coded lines are hidden from chat, what people type there is not. Ebonkit only listens: it sends nothing in that addon's form. `/ebonkit finder` or the options switch it off and leave the channel.
+
 ### Update notice
 
 An addon cannot reach a website, so Ebonkit learns of updates from other players: its version rides on messages it sends anyway (the channel question and the end of a shared list). When somebody has a newer one you get a single chat line per session. `/ebonkit updates` switches it off.

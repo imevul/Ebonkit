@@ -112,8 +112,14 @@ function UnitName(unit) return UNITS[unit] and UNITS[unit].name end
 ZONE, SUBZONE, MAPPOS = "Dun Morogh", "Kharanos", { 0.5, 0.5 }
 function GetRealZoneText() return ZONE end
 function GetSubZoneText() return SUBZONE end
-function SetMapToCurrentZone() end
-function GetCurrentMapAreaID() return 28 end
+MAPZOOM, MAPZOOMS = nil, 0
+local MAPFILES = { ["Durotar"] = { "Durotar", 5 }, ["Mulgore"] = { "Mulgore", 10 }, ["Elwynn Forest"] = { "Elwynn", 31 }, ["Westfall"] = { "Westfall", 40 }, ["Stormwind City"] = { "Stormwind", 302 } }
+function SetMapToCurrentZone() MAPZOOM = nil end
+function SetMapZoom(c, i) MAPZOOM = select(i, GetMapZones(c)); MAPZOOMS = MAPZOOMS + 1 end
+function GetMapInfo() return MAPZOOM and MAPFILES[MAPZOOM][1] or nil end
+function GetCurrentMapAreaID() return MAPZOOM and MAPFILES[MAPZOOM][2] or 28 end
+function GetBuildInfo() return "3.3.5", "12340", "Jun 24 2010", 30300 end
+function IsAddOnLoaded(name) return LOADED and LOADED[name] or nil end
 function GetPlayerMapPosition() return MAPPOS[1], MAPPOS[2] end
 WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent); WorldMapFrame:Hide()
 function EbonholdGetPlayerPosition() return -9000 + MAPPOS[1] * 1000, MAPPOS[2] * 1000, 56.9, 1.2 end
@@ -294,6 +300,7 @@ RUN = { soulPoints = 12340, soulShards = 85, costNextReset = 3085, costNextReset
 GRANTED = { ["Spell200008"] = { { spellId = 200008, quality = 0, stack = 1 }, { spellId = 200008, quality = 0, stack = 1 } },
     ["Spell200435"] = { { spellId = 200435, quality = 2, stack = 1 } }, ["SpellNew"] = { { spellId = 123456789, quality = 3, stack = 1 } } }
 ProjectEbonhold = {
+    WorldMapBounds = { Elwynn = { 1535.416626, -1935.416626, -7939.583008, -10254.166016, 0 }, Westfall = { 3016.666504, -483.333313, -9400.000000, -11733.299805, 0 } },
     PerkDatabase = {},
     PerkService = {
         GetGrantedPerks = function() return GRANTED end,
@@ -856,6 +863,67 @@ do
         local place = ns.Arrow.Nearest(); assert(place and place.k == 9, "the arrow takes a spot with presents left")
         db.presents, db.filter, db.known = keepPresents, keepFilter, keepKnown; SAID = {}; SENT = {}
         Ebonkit.ToggleFrostveil(); Ebonkit.ToggleFrostveil()
+    end
+    -- the other addon, Frostveil Finder: its lines in the channel "Frostveil" and its addon messages
+    do
+        local keepPresents, keepKnown, keepGifts = db.presents, db.known, db.gifts
+        db.presents, db.known, db.gifts = {}, {}, { { n = 1, t = time(), z = "Elwynn Forest", s = "", m = 31, x = 43.8, y = 65.9, wx = -9465, wy = 17, wz = 64 } }
+        eq(db.finder, true, "listening is on by default"); eq(GetChannelName("Frostveil"), 5, "the other addon's channel is not joined"); assert(db.finderJoined)
+        local function finder(text, sender) Fire("CHAT_MSG_CHANNEL", text, sender, "", "6. Frostveil", "", "", 0, 6, "Frostveil") end
+        local lines, zooms = #chat, MAPZOOMS
+        finder("[Torment III] FV1;Westfall;Gift;57.60;53.60;33", "Moo"); eq(#db.known, 1, "find not taken"); eq(#chat, lines + 1)
+        assert(chat[#chat]:find("Moo", 1, true) and chat[#chat]:find("found a Frostveil Gift you have not taken: Westfall (57.6, 53.6)", 1, true), chat[#chat])
+        local k = db.known[1]; eq(k.z, "Westfall"); eq(k.m, 40); eq(k.x, 57.6); eq(k.wz, 33); eq(k.from, "Moo")
+        near(k.wy, 1001, "world y from the map borders"); near(k.wx, -10651, "world x from the map borders")
+        assert(MAPZOOMS == 5 and type(db.zones) == "table", "zones not read, or read more than once: " .. MAPZOOMS); zooms = MAPZOOMS
+        finder("FV1;Westfall;Gift;57.62;53.58;33", "Other"); finder("FV1;elwynn forest;Gift;43.80;65.90;64", "Other"); eq(#db.known, 1, "the same gift twice, or one taken already"); eq(#chat, lines + 1)
+        eq(MAPZOOMS, zooms, "the zones are read once")
+        -- a zone list, with a present heap of three boxes and a zone the client does not know
+        finder("FV1 list;Elwynn Forest;1/1;Gift;74.00;72.40;40;Present;42.10;65.30;57;Present;42.15;65.32;57;Present;42.30;65.10;;Gift;43.81;65.88;64", "Moo")
+        finder("FV1 more;Some Instance;Gift;10.00;10.00;", "Moo"); finder("FV1 have;1/1;14=3.555", "Moo"); finder("anyone in Tanaris?", "Moo")
+        eq(#chat, lines + 1, "lists are quiet"); eq(#db.known, 3); eq(#db.presents, 1); eq(db.presents[1].k, 3, "three boxes of one heap"); eq(db.presents[1].n, 0)
+        eq(db.known[3].z, "Some Instance"); eq(db.known[3].wx, nil); eq(db.known[3].wz, nil)
+        finder("FV1;Elwynn Forest;Present;42.10;65.30;57", "Again"); eq(db.presents[1].k, 3, "a box counted twice")
+        finder("FV1;Westfall;Gift;150;53;", "Bad"); finder("FV1;;Gift;50;53;", "Bad"); finder("FV1;Westfall;Rock;50;53;", "Bad"); eq(#db.known, 3, "nonsense taken")
+        -- to guild and group it comes as an addon message
+        Fire("CHAT_MSG_ADDON", "FV1", "FV1;Westfall;Gift;30.00;30.00;12", "GUILD", "Guildie"); eq(#db.known, 4); eq(#chat, lines + 2)
+        -- the arrow can use them
+        ZONE = "Westfall"; local place = ns.Arrow.Nearest(); assert(place and place.finder, "the arrow does not see a place of the other addon")
+        -- its coded lines are hidden, what people type is not; with that addon installed nothing is hidden
+        local hide = FILTERS.CHAT_MSG_CHANNEL
+        assert(hide(nil, "CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;30.00;30.00;12", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil") == true, "coded line shown")
+        assert(hide(nil, "CHAT_MSG_CHANNEL", "FV1 have;1/1;14=3.555", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil") == true)
+        assert(not hide(nil, "CHAT_MSG_CHANNEL", "anyone in Tanaris?", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil"), "talk hidden")
+        LOADED = { FrostveilFinder = true }; assert(not hide(nil, "CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;30.00;30.00;12", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil")); LOADED = nil
+        -- off: nothing taken, and the channel Ebonkit joined is left
+        SlashCmdList.EBONKIT("finder"); eq(db.finder, false); eq(GetChannelName("Frostveil"), 0, "channel not left")
+        finder("FV1;Westfall;Gift;80.00;80.00;12", "Moo"); eq(#db.known, 4, "taken while off")
+        SlashCmdList.EBONKIT("frostveil status")
+        SlashCmdList.EBONKIT("finder"); eq(GetChannelName("Frostveil"), 5)
+        db.presents, db.known, db.gifts = keepPresents, keepKnown, keepGifts
+        Ebonkit.ToggleFrostveil(); Ebonkit.ToggleFrostveil()
+    end
+    -- a whisper that finds nobody: the rest of the list is dropped, the game's lines are hidden
+    do
+        for i = 1, 80 do Tick(0.5) end
+        local hide = FILTERS.CHAT_MSG_SYSTEM
+        local line = "No player named 'Faraway' is currently playing."
+        assert(not hide(nil, "CHAT_MSG_SYSTEM", line), "hidden without a whisper of Ebonkit's"); eq(F.NotFound(line), false)
+        SENT = {}; SAID = {}; math.randomseed(1)
+        -- again, and this time the first whisper finds nobody
+        for i = 1, 80 do Tick(0.5) end
+        SENT = {}; local lines = #chat
+        F.Share("WHISPER", "Gone"); Tick(0.3); eq(#SENT, 1)
+        assert(hide(nil, "CHAT_MSG_SYSTEM", "No player named 'Gone' is currently playing.") == true, "the game's line is shown")
+        sys("No player named 'Gone' is currently playing."); for i = 1, 20 do Tick(0.5) end
+        eq(#SENT, 1, "went on whispering somebody who is not there"); eq(#chat, lines, "a line for a list sent by itself")
+        SENT = {}; SAID = {}; channel("EKF1:Q~0~1.7.0", "Gone"); for i = 1, 40 do Tick(0.5) end; eq(#SENT, 0, "answered somebody who cannot be reached"); eq(#SAID, 0)
+        -- by hand: tried again, and said once
+        SENT = {}; SlashCmdList.EBONKIT("share gone"); Tick(0.3); eq(#SENT, 1); lines = #chat
+        sys("No player named 'Gone' is currently playing."); sys("No player named 'Gone' is currently playing."); for i = 1, 20 do Tick(0.5) end
+        eq(#SENT, 1); eq(#chat, lines + 1); assert(chat[#chat]:find("Gone", 1, true) and chat[#chat]:find("cannot be reached", 1, true), chat[#chat])
+        -- an answer whose list never comes: the question goes out once more
+        SAID = {}; db.channel = false; Ebonkit.Apply(); db.channel = true; Ebonkit.Apply()
     end
     db.channel = false; Ebonkit.Apply(); eq(GetChannelName("EbonkitFrostveil"), 0, "channel not left")
     UNITS.player = hadPlayer

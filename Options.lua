@@ -354,6 +354,10 @@ Check("Arrow to the nearest gift", COL[1], -462,
     function() return ns.db.frostveil.arrow end,
     function(v) ns.db.frostveil.arrow = v end,
     "A floating arrow that points to the nearest gift you have not taken, with the distance. It only shows when such a gift is known on the continent you are on. Drag it to move it, right-click it to pass over a gift.")
+Check("Listen to Frostveil Finder", COL[3], -462,
+    function() return ns.db.frostveil.finder end,
+    function(v) ns.db.frostveil.finder = v end,
+    "Frostveil Finder is another addon for the same gifts. Its players tell their finds in the chat channel \"Frostveil\". With this ticked Ebonkit joins that channel and takes those finds into your list (its coded lines are hidden, what people type there is not). Ebonkit sends nothing there.")
 ActionButton("Reset the arrow", COL[2], -464, 150, function()
     if ns.ArrowReset then ns.ArrowReset() end
 end)

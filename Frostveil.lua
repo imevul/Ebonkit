@@ -940,6 +940,11 @@ function M.Init()
     if type(db.known) ~= "table" then db.known = {} end
     if not EMPTY[db.filter] then db.filter = "all" end
     db.announce, db.chars = nil, nil   -- settings of 1.3.0's first draft
+    -- 1.4.0 had the realm-wide channel off unless asked for; it is on by default since 1.4.1
+    if not db.channelDefaultOn then
+        db.channelDefaultOn = true
+        db.channel = true
+    end
     partySize = GetNumPartyMembers()
     if db.open then
         ns.After(1, function()

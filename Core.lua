@@ -41,7 +41,7 @@ ns.defaults = {
     },
     frostveil = {
         open     = false,    -- the window was left open: it opens again at login
-        channel  = false,    -- the realm-wide channel: finds told to, and taken from, everybody with Ebonkit
+        channel  = true,     -- the realm-wide channel: finds told to, and taken from, everybody with Ebonkit
         auto     = true,     -- tell the group of each gift found, and a new party member the whole list
         filter   = "all",    -- all | taken | open
         gifts    = {},       -- { n, t, z, s, m, x, y, wx, wy, wz, c }: one per gift taken, where it was opened

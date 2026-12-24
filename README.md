@@ -53,7 +53,7 @@ Neither the client nor the server says where the remaining gifts are. The only w
 
 - **Share** (the box and button in the window, or `/ebonkit share <name>`, or your target when the box is empty) sends everything you know to one player. They are asked before anything is taken.
 - **Group** sends it to your party or raid. With "Share in a group" on (the default), each gift you open is told to your group at once, and your party gets the whole list when somebody joins it.
-- **Share with everyone** (off by default) joins a hidden chat channel shared by every Ebonkit that has it on: finds are told there as they happen, and when you log in one of the others sends you a list. Anybody can write to a chat channel, so a place from there can be wrong.
+- **Share with everyone** (on by default, the options switch it off) joins a hidden chat channel shared by every Ebonkit that has it on: finds are told there as they happen, and when you log in one of the others sends you a list. Anybody can write to a chat channel, so a place from there can be wrong.
 
 A gift has no id the client can see, so two places count as the same gift when they are within about 12 yards (or 0.4 on the zone map when world coordinates are missing). A place is where the player stood, not the gift's exact spot. Gifts you found before Ebonkit was watching show as a number without a place, and such a gift can still appear as "not taken" when somebody shares it. The list is kept for the account. Nothing is sent to the server's own interface.
 

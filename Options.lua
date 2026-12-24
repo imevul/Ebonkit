@@ -246,8 +246,8 @@ reset:SetScript("OnClick", function()
 end)
 
 -- Minimap button
-Header("Minimap button", -340)
-Check("Show the button", COL[1], -358,
+Header("Minimap button", -480)
+Check("Show the button", COL[1], -498,
     function() return ns.db.minimap.show end,
     function(v) ns.db.minimap.show = v end,
     "A button on the minimap. Click: the Frostveil tracker. Shift-click: the Soul Ash achievements. Right-click: these options. Drag it to move it around the minimap.")

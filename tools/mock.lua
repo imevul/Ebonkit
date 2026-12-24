@@ -323,6 +323,8 @@ end
 local ns = LoadAddon("Ebonkit", toc)
 Fire("ADDON_LOADED", "Ebonkit"); Fire("ADDON_LOADED", "Resonance")
 Fire("PLAYER_LOGIN")
+assert(ns.db.frostveil.channel == true, "the realm-wide channel is on by default")
+ns.db.frostveil.channel = false   -- off for the tests below, until the channel's own
 Fire("PLAYER_ENTERING_WORLD")
 assert(ns.db and ns.db.score and ns.db.ashes and ns.db.offering, "defaults not applied")
 local function eq(a, b, what) assert(a == b, (what or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a)) end
@@ -755,6 +757,7 @@ do
     eq(ns.db.frostveil.open, true, "open state not remembered")
     for _, name in ipairs(UISpecialFrames) do assert(name ~= "EbonkitFrostveilFrame", "Escape would close the tracker") end
     win:Hide(); ns.Frostveil.Init(); Tick(1.1); assert(win:IsShown(), "not opened again at login")
+    eq(ns.db.frostveil.channel, false, "a channel switched off is switched on again at the next login")
     -- minimap button
     local mini = assert(EbonkitMinimapButton, "no minimap button"); assert(mini:IsShown())
     mini:Fire("OnEnter"); show(GameTooltip, "minimap tooltip")

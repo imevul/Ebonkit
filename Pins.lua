@@ -1,0 +1,186 @@
+-- Ebonkit: pins on the world map for the Frostveil Gifts and Presents you have not opened.
+--
+-- A pin is a place from the tracker's list (Frostveil.lua): where somebody stood when they
+-- opened the box, so the box is about there. Pins close together become one. A click sends the
+-- arrow there (Arrow.lua), a shift-click marks the place as taken. Places told by the addon
+-- Frostveil Finder are drawn fainter: they are less sure.
+--
+-- With Frostveil Finder running both addons would pin the same boxes. While Ebonkit's pins are
+-- on, that addon's are hidden: its pins are found among the map's children by their picture
+-- (a file of that addon) and hidden again whenever they are shown. Nothing of it is changed.
+
+local ADDON, ns = ...
+
+local M = {}
+table.insert(ns.modules, M)
+ns.Pins = M
+
+local abs, ipairs, pairs, type, select = math.abs, ipairs, pairs, type, select
+
+local SIZE = 16
+local MERGE = 1.6      -- share of the map (of 100) within which places become one pin
+local EVERY = 0.5      -- seconds between two looks, while the map is open
+
+local parent
+local pins, groups = {}, {}
+local theirs, childCount = {}, 0
+
+local function DB()
+    return ns.db and ns.db.frostveil
+end
+
+-- Fills groups with what is to be pinned on this map; returns how many.
+function M.Collect(map)
+    local db = DB()
+    local count = 0
+    local function Add(place, kind)
+        if place.m ~= map or not (place.x and place.y) then return end
+        for i = 1, count do
+            local g = groups[i]
+            if g.kind == kind and abs(g.x - place.x) < MERGE and abs(g.y - place.y) < MERGE * 1.5 then
+                g.count = g.count + 1
+                if not place.finder then g.place, g.finder = place, nil end   -- the surer one speaks for the pin
+                return
+            end
+        end
+        count = count + 1
+        local g = groups[count] or {}
+        groups[count] = g
+        g.place, g.kind, g.x, g.y, g.count, g.finder = place, kind, place.x, place.y, 1, place.finder
+    end
+    if not (db and map) then return 0 end
+    for _, place in ipairs(db.known) do Add(place, "gift") end
+    for _, spot in pairs(db.presents) do
+        if type(spot) == "table" and ns.Frostveil.SpotLeft(spot) > 0 then Add(spot, "present") end
+    end
+    return count
+end
+
+local function OnEnter(self)
+    local g = self.group
+    local tip = WorldMapTooltip or GameTooltip
+    local place = g.place
+    tip:SetOwner(self, "ANCHOR_RIGHT")
+    if g.kind == "gift" then
+        tip:SetText("Frostveil Gift" .. (g.count > 1 and (" x" .. g.count) or ""), 1, 0.3, 0.3)
+    else
+        tip:SetText("Frostveil Presents" .. (g.count > 1 and (" (" .. g.count .. " heaps)") or ""), 0.4, 1, 0.4)
+        tip:AddLine((tonumber(place.n) or 0) .. " opened of " .. (tonumber(place.k) or 0), 1, 1, 1)
+    end
+    local where = (place.s and place.s ~= "") and place.s or place.z
+    tip:AddLine(string.format("%s  %.1f, %.1f", where, place.x, place.y), 1, 1, 1)
+    if place.finder then
+        tip:AddLine("Told by " .. (place.from or "?") .. " through Frostveil Finder: less sure.", 0.85, 0.7, 0.45)
+    else
+        tip:AddLine("Told by " .. (place.from or "?") .. ". It is where they stood.", 0.7, 0.7, 0.7)
+    end
+    tip:AddLine("Click: the arrow points here. Shift-click: mark as taken.", 0.5, 0.84, 1)
+    tip:Show()
+end
+
+local function OnClick(self)
+    local place = self.group.place
+    if IsShiftKeyDown and IsShiftKeyDown() then
+        ns.Frostveil.MarkTaken(place)
+        M.Draw()
+    elseif ns.Arrow then
+        ns.Arrow.Choose(place)
+    end
+end
+
+local function Pin(index)
+    local pin = pins[index]
+    if not pin then
+        pin = CreateFrame("Button", nil, parent)
+        pin.ebonkit = true
+        pin:SetSize(SIZE, SIZE)
+        pin.icon = ns.Flat.Icon(pin, SIZE)
+        pin.icon:SetPoint("CENTER", 0, 0)
+        pin:RegisterForClicks("LeftButtonUp")
+        pin:SetScript("OnEnter", OnEnter)
+        pin:SetScript("OnLeave", function() (WorldMapTooltip or GameTooltip):Hide() end)
+        pin:SetScript("OnClick", OnClick)
+        pins[index] = pin
+    end
+    return pin
+end
+
+-- Frostveil Finder's pins among the map's children: hidden while ours are on.
+local function HideTheirs()
+    if not (IsAddOnLoaded and IsAddOnLoaded("FrostveilFinder")) or not parent.GetChildren then return end
+    local children = { parent:GetChildren() }
+    if #children ~= childCount then
+        childCount = #children
+        for _, child in ipairs(children) do
+            if not child.ebonkit and not theirs[child] and child.GetObjectType and child:GetObjectType() == "Button"
+                and not child:GetName() and child.GetRegions then
+                local region = child:GetRegions()
+                local picture = region and region.GetTexture and region:GetTexture()
+                if type(picture) == "string" and picture:lower():find("frostveilfinder", 1, true) then
+                    theirs[child] = true
+                    child:HookScript("OnShow", function(self)
+                        if DB() and DB().pins then self:Hide() end
+                    end)
+                end
+            end
+        end
+    end
+    if DB().pins then
+        for child in pairs(theirs) do
+            if child:IsShown() then child:Hide() end
+        end
+    end
+end
+
+-- How many pins of the other addon are being kept hidden (for /ebonkit frostveil status and tests).
+function M.Theirs()
+    local n = 0
+    for _ in pairs(theirs) do n = n + 1 end
+    return n
+end
+
+function M.Draw()
+    local db = DB()
+    if not (db and parent) then return 0 end
+    local count = 0
+    if db.pins then
+        HideTheirs()
+        count = M.Collect(GetCurrentMapAreaID and GetCurrentMapAreaID())
+    end
+    local width, height = parent:GetWidth(), parent:GetHeight()
+    for i = 1, count do
+        local g, pin = groups[i], Pin(i)
+        pin.group = g
+        pin.icon:SetTexture(g.kind == "gift" and ns.Frostveil.GIFT_ICON or ns.Frostveil.PRESENT_ICON)
+        pin:SetAlpha(g.finder and 0.6 or 1)
+        -- gifts are the ones that count: on top
+        pin:SetFrameLevel(parent:GetFrameLevel() + (g.kind == "gift" and 6 or 5))
+        pin:ClearAllPoints()
+        pin:SetPoint("CENTER", parent, "TOPLEFT", g.x / 100 * width, -g.y / 100 * height)
+        pin:Show()
+    end
+    for i = count + 1, #pins do pins[i]:Hide() end
+    return count
+end
+
+function M.Apply()
+    if parent then M.Draw() end
+end
+
+function M.Init()
+    parent = WorldMapButton or WorldMapDetailFrame
+    if not (parent and WorldMapFrame) then return end
+    local since = EVERY
+    local driver = CreateFrame("Frame", nil, WorldMapFrame)   -- runs only while the map is open
+    driver:SetScript("OnUpdate", function(_, elapsed)
+        since = since + (elapsed or 0)
+        if since < EVERY then return end
+        since = 0
+        local ok, err = pcall(M.Draw)
+        if not ok and not M.failed then
+            M.failed = true
+            ns.Print("the Frostveil map pins failed once: " .. tostring(err))
+        end
+    end)
+    driver:SetScript("OnShow", function() since = EVERY end)
+end

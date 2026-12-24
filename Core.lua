@@ -43,6 +43,9 @@ ns.defaults = {
         finder   = true,     -- listen to the finds of the addon Frostveil Finder (its chat channel "Frostveil")
         updates  = true,     -- say so when another player has a newer Ebonkit
         arrow    = true,     -- an arrow to the nearest gift not taken
+        pins     = true,     -- pins on the world map for what is not opened yet
+        toast    = true,     -- a notice on screen for a find in the zone the character is in
+        toastSound = true,   -- ... with a sound
         open     = false,    -- the window was left open: it opens again at login
         channel  = true,     -- the realm-wide channel: finds told to, and taken from, everybody with Ebonkit
         auto     = true,     -- tell the group of each gift found, and a new party member the whole list
@@ -238,13 +241,28 @@ SlashCmdList["EBONKIT"] = function(msg)
         if ns.ArrowScale then ns.ArrowScale(strtrim(msg:sub(12))) end
     elseif msg == "arrow reset" then
         if ns.ArrowReset then ns.ArrowReset() end
+    elseif msg == "pins" then
+        ns.db.frostveil.pins = not ns.db.frostveil.pins
+        ns.Print("the Frostveil pins on the world map are " .. (ns.db.frostveil.pins and "on." or "off."))
+    elseif msg == "toast test" then
+        if ns.Toast then ns.Toast.Test() end
+        return
+    elseif msg == "toast reset" then
+        if ns.ToastReset then ns.ToastReset() end
+        return
+    elseif msg == "toast sound" then
+        ns.db.frostveil.toastSound = not ns.db.frostveil.toastSound
+        ns.Print("the sound with the notice of a find is " .. (ns.db.frostveil.toastSound and "on." or "off."))
+    elseif msg == "toast" then
+        ns.db.frostveil.toast = not ns.db.frostveil.toast
+        ns.Print("the notice on screen of a find in your zone is " .. (ns.db.frostveil.toast and "on." or "off: finds are told in chat."))
     elseif msg == "minimap" then
         ns.db.minimap.show = not ns.db.minimap.show
     elseif msg == "offering" then
         ns.db.offering.enabled = not ns.db.offering.enabled
     elseif msg == "help" then
         ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | frostveil - Frostveil Gifts and Presents, taken and not | share <name> - send your gift places to a player | offering - show or hide the offering advisor")
-        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told) | updates - the notice of a newer Ebonkit on or off | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
+        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told) | updates - the notice of a newer Ebonkit on or off | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | pins - Frostveil pins on the world map | toast - the notice of a find in your zone (toast sound, toast test, toast reset) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
         return
     else
         if ns.OpenOptions then ns.OpenOptions() end

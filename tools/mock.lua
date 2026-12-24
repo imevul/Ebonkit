@@ -22,15 +22,31 @@ for name in ([[SetPoint ClearAllPoints SetAllPoints SetSize SetWidth SetHeight S
     SetVertexColor SetBlendMode SetDesaturated SetTextColor SetJustifyH SetJustifyV SetWordWrap SetFont SetNormalTexture
     SetPushedTexture SetHighlightTexture LockHighlight UnlockHighlight SetHitRectInsets SetMinMaxValues SetValueStep
     SetAutoFocus SetMaxLetters ClearFocus Enable Disable SetOwner SetID SetNormalFontObject SetAttribute SetDrawLayer
-    SetCooldown SetParent SetNonSpaceWrap SetShadowOffset SetGradientAlpha SetHighlightFontObject SetDisabledTexture]]):gmatch("%S+") do
+    SetCooldown SetParent SetNonSpaceWrap SetShadowOffset SetGradientAlpha SetHighlightFontObject SetDisabledTexture
+    SetFontObject SetTextInsets]]):gmatch("%S+") do
     METHODS[name] = true
 end
 
 local frames, byEvent = {}, {}
 local function Region(kind, name, parent)
-    local r = { kind = kind, name = name, parent = parent, shown = true, scripts = {}, hooks = {}, text = "", points = {}, width = 100, height = 20 }
+    local r = { kind = kind, name = name, parent = parent, shown = true, scripts = {}, hooks = {}, text = "", points = {}, width = 100, height = 20, children = {}, regions = {} }
+    if parent and parent.children then table.insert(kind == "Texture" and parent.regions or kind == "FontString" and parent.regions or parent.children, r) end
+    function r:GetChildren() return unpack(self.children) end
+    function r:GetRegions() return unpack(self.regions) end
+    function r:GetObjectType() return self.kind end
+    function r:SetTexture(v) self.texture = v end
+    function r:GetTexture() return self.texture end
+    function r:SetAlpha(v) assert(type(v) == "number", "SetAlpha: not a number"); self.alpha = v end
+    function r:GetAlpha() return self.alpha or 1 end
+    function r:GetHighlightTexture() self.highlight = self.highlight or Region("Texture", nil, self); return self.highlight end
     function r:GetName() return self.name end
-    function r:Show() local was = self.shown; self.shown = true; if not was and self.scripts.OnShow and self:IsVisible() then self.scripts.OnShow(self) end end
+    function r:Show()
+        local was = self.shown; self.shown = true
+        if not was and self:IsVisible() then
+            if self.scripts.OnShow then self.scripts.OnShow(self) end
+            for _, fn in ipairs(self.hooks.OnShow or {}) do fn(self) end
+        end
+    end
     function r:Hide() local was = self.shown; self.shown = false; if was and self.scripts.OnHide then self.scripts.OnHide(self) end end
     function r:IsShown() return self.shown end
     function r:IsVisible() local f = self; while f do if not f.shown then return false end; f = f.parent end; return true end
@@ -75,7 +91,8 @@ end
 
 local TEMPLATE_CHILDREN = {
     InterfaceOptionsCheckButtonTemplate = { "Text" }, UICheckButtonTemplate = { "Text" },
-    OptionsSliderTemplate = { "Text", "Low", "High" }, FauxScrollFrameTemplate = { "ScrollBar" },
+    OptionsSliderTemplate = { "Text", "Low", "High" },
+    FauxScrollFrameTemplate = { "ScrollBar", "ScrollBarScrollUpButton", "ScrollBarScrollDownButton", "ScrollBarThumbTexture" },
 }
 function CreateFrame(kind, name, parent, template)
     assert(type(kind) == "string", "CreateFrame: no frame type")
@@ -122,6 +139,9 @@ function GetBuildInfo() return "3.3.5", "12340", "Jun 24 2010", 30300 end
 function IsAddOnLoaded(name) return LOADED and LOADED[name] or nil end
 function GetPlayerMapPosition() return MAPPOS[1], MAPPOS[2] end
 WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent); WorldMapFrame:Hide()
+WorldMapButton = CreateFrame("Button", "WorldMapButton", WorldMapFrame); WorldMapButton:SetSize(1000, 600)
+SHIFT = false
+function IsShiftKeyDown() return SHIFT end
 function EbonholdGetPlayerPosition() return -9000 + MAPPOS[1] * 1000, MAPPOS[2] * 1000, 56.9, 1.2 end
 function GetAddOnMetadata(addon, field)
     for line in io.lines(addon .. "/" .. addon .. ".toc") do
@@ -192,13 +212,14 @@ function hooksecurefunc(a, b, c)
     assert(type(orig) == "function", "hooksecurefunc: " .. tostring(key) .. " is not a function")
     tbl[key] = function(...) local r = { orig(...) }; fn(...); return unpack(r) end
 end
-function PlaySound() end
+PLAYED = 0
+function PlaySound() PLAYED = PLAYED + 1 end
 function InterfaceOptions_AddCategory(p) assert(p.name, "options panel without a name") end
 function InterfaceOptionsFrame_OpenToCategory() end
 function InCombatLockdown() return false end
 function UnitAffectingCombat() return false end
 function UnitIsDeadOrGhost() return false end
-function IsShiftKeyDown() return false end
+function IsShiftKeyDown() return SHIFT or false end
 function GetBindingKey() return nil end
 function GetCoinTextureString(c) return c .. "c" end
 function GetMoney() return 1000000 end
@@ -673,6 +694,8 @@ do
         if f.kind == "Button" and f.entry and f.shown and f.entry.header and f.entry.zone == "Stormwind City" then f:Fire("OnClick"); break end
     end
     local db = ns.db.frostveil
+    eq(db.toast, true, "the notice is on by default"); eq(db.pins, true); db.toast = false   -- the tests below read the chat lines
+    assert(EbonkitFrostveilFilter1.selected and not EbonkitFrostveilFilter2.selected, "the filter that is on is lit")
     SENT = {}; SlashCmdList.EBONKIT("share lodmage"); Tick(0.3); Tick(0.3); Tick(0.3)
     assert(#SENT >= 2 and SENT[1][3] == "WHISPER" and SENT[1][4] == "Lodmage" and SENT[#SENT][2]:find("^E~3~"), "whole list not sent")
     print("wire: " .. SENT[1][2])
@@ -1040,6 +1063,70 @@ do
         EbonholdWorldToScreen = nil
         db.known = {}; Tick(0.6); assert(not arrow:IsShown() and not marker:IsShown(), "still shown with nothing left")
         EbonholdGetPlayerPosition = keepPos
+    end
+    -- the notice of a find in the zone, and the pins on the map
+    do
+        local function finder(text, sender) Fire("CHAT_MSG_CHANNEL", text, sender, "", "6. Frostveil", "", "", 0, 6, "Frostveil") end
+        local keepKnown, keepPresents, keepZone, keepPos = db.known, db.presents, ZONE, EbonholdGetPlayerPosition
+        db.known, db.presents, db.toast, db.finder = {}, {}, true, true
+        ZONE = "Westfall"; EbonholdGetPlayerPosition = function() return -10000, 1967, 40, 0 end
+        local lines, played = #chat, PLAYED
+        db.channel = true
+        channel("EKF1:F^40~30~30~-10100~1967~40~Westfall~Sentinel Hill", "Scout")
+        local toast = assert(EbonkitFrostveilToast, "no notice"); assert(toast:IsShown()); eq(#chat, lines, "a notice and a chat line"); eq(PLAYED, played + 1, "sound")
+        assert(toast.head:GetText():find("Scout", 1, true) and toast.head:GetText():find("Frostveil Gift", 1, true), toast.head:GetText())
+        assert(toast.body:GetText():find("Sentinel Hill  30.0, 30.0", 1, true) and toast.body:GetText():find("91 m", 1, true), toast.body:GetText())
+        print("notice: " .. toast.head:GetText() .. " / " .. toast.body:GetText())
+        toast:Fire("OnClick", "LeftButton"); assert(not toast:IsShown()); eq(ns.Arrow.Chosen(), db.known[1], "a click sends the arrow there")
+        Tick(0.6); eq(EbonkitGiftArrow:IsShown(), true)
+        -- it fades by itself, stays while pointed at, and a right-click only puts it away
+        db.toastSound = false
+        channel("EKF1:S^40~60~60~-10900~1000~40~Westfall~Moonbrook~4", "Scout"); assert(toast:IsShown() and toast.head:GetText():find("Presents", 1, true)); eq(PLAYED, played + 1, "no sound")
+        Tick(8.5); assert(toast:IsShown() and toast.alpha < 1, "fading"); toast:Fire("OnEnter"); Tick(5); assert(toast:IsShown()); toast:Fire("OnLeave"); Tick(1); assert(not toast:IsShown(), "gone")
+        ns.Toast.Test(); toast:Fire("OnClick", "RightButton"); assert(not toast:IsShown()); eq(ns.Arrow.Chosen(), db.known[1])
+        -- another zone: the chat line; the same place again: nothing
+        channel("EKF1:F^31~40~40~-9000~100~57~Elwynn Forest~Goldshire", "Scout"); eq(#chat, lines + 1, "another zone"); assert(not toast:IsShown())
+        channel("EKF1:F^40~30~30~-10100~1967~40~Westfall~Sentinel Hill", "Other"); eq(#chat, lines + 1); assert(not toast:IsShown(), "known already")
+        -- the other addon's finds: a notice, unless that addon runs and shows its own
+        finder("FV1;Westfall;Gift;70.00;20.00;33", "Moo"); assert(toast:IsShown(), "a Finder find"); toast:Hide(); eq(#chat, lines + 1)
+        LOADED = { FrostveilFinder = true }; finder("FV1;Westfall;Gift;80.00;20.00;33", "Moo"); assert(not toast:IsShown(), "two notices"); eq(#chat, lines + 2)
+        LOADED = nil
+        -- switched off: chat lines as before
+        SlashCmdList.EBONKIT("toast"); eq(db.toast, false); channel("EKF1:F^40~35~75~-10600~1700~40~Westfall~The Dead Acre", "Scout"); assert(not toast:IsShown()); eq(#chat, lines + 4)
+        SlashCmdList.EBONKIT("toast"); SlashCmdList.EBONKIT("toast sound"); eq(db.toastSound, true); SlashCmdList.EBONKIT("toast test"); assert(toast:IsShown())
+        toast:Fire("OnDragStart"); toast:Fire("OnDragStop"); assert(db.toastPos); SlashCmdList.EBONKIT("toast reset"); eq(db.toastPos, nil); toast:Hide()
+
+        -- pins: the map of Westfall is open
+        local function shownPins()
+            local list = {}
+            for _, f in ipairs(frames) do if f.ebonkit and f.shown then list[#list + 1] = f end end
+            return list
+        end
+        eq(#db.known, 5); table.insert(db.known, { z = "Westfall", s = "Sentinel Hill", m = 40, x = 30.6, y = 30.9, wx = -10110, wy = 1960, wz = 40, from = "Third" })
+        WorldMapFrame:Show(); MAPZOOM = "Westfall"
+        eq(ns.Pins.Draw(), 5, "four gifts (two of them one pin, Elwynn's not here) and a heap of presents"); eq(#shownPins(), 5)
+        local first = shownPins()[1]; eq(first.group.count, 2, "two places, one pin"); eq(first.points[#first.points], "CENTER")
+        first:Fire("OnEnter"); show(GameTooltip, "pin tooltip"); first:Fire("OnLeave")
+        local faint = 0; for _, pin in ipairs(shownPins()) do if pin.alpha == 0.6 then faint = faint + 1 end end; eq(faint, 2, "the other addon's are fainter")
+        ns.Arrow.Choose(db.known[4]); first:Fire("OnClick", "LeftButton"); eq(ns.Arrow.Chosen(), first.group.place, "a click on a pin")
+        SHIFT = true; first:Fire("OnClick", "LeftButton"); SHIFT = false; eq(#db.known, 5, "shift-click marks as taken"); eq(#shownPins(), 5, "the other of the two is left")
+        Tick(0.6); eq(ns.Arrow.Chosen(), nil, "taken: the arrow lets go")
+        MAPZOOM = "Elwynn Forest"; eq(ns.Pins.Draw(), 1, "another map"); MAPZOOM = "Westfall"
+        -- a present heap done is no pin
+        for _, spot in pairs(db.presents) do spot.marked = true end; eq(ns.Pins.Draw(), 4); for _, spot in pairs(db.presents) do spot.marked = nil end
+        -- with Frostveil Finder running its pins are hidden while ours are on
+        local theirs = CreateFrame("Button", nil, WorldMapButton); theirs:CreateTexture():SetTexture("Interface\\AddOns\\FrostveilFinder\\Gift")
+        local stranger = CreateFrame("Button", nil, WorldMapButton); stranger:CreateTexture():SetTexture("Interface\\Icons\\INV_Misc_Map_01")
+        ns.Pins.Draw(); assert(theirs:IsShown(), "hidden without that addon loaded"); eq(ns.Pins.Theirs(), 0)
+        LOADED = { FrostveilFinder = true }; ns.Pins.Draw(); assert(not theirs:IsShown() and stranger:IsShown(), "their pin hidden, others left alone"); eq(ns.Pins.Theirs(), 1)
+        theirs:Show(); assert(not theirs:IsShown(), "shown again by its addon")
+        SlashCmdList.EBONKIT("pins"); eq(db.pins, false); eq(#shownPins(), 0, "off"); theirs:Show(); assert(theirs:IsShown(), "theirs are back with ours off")
+        SlashCmdList.EBONKIT("pins"); Tick(0.6); eq(#shownPins(), 5); assert(not theirs:IsShown())
+        LOADED = nil; WorldMapFrame:Hide(); MAPZOOM = nil
+        -- the arrow cannot be sent where no position is known, or to another continent
+        assert(not ns.Arrow.Choose({ z = "Westfall", x = 1, y = 2 })); assert(not ns.Arrow.Choose({ z = "Durotar", wx = 1, wy = 2 }))
+        db.arrow = false; assert(ns.Arrow.Choose(db.known[1])); eq(db.arrow, true, "choosing a place turns the arrow on"); SlashCmdList.EBONKIT("arrow reset"); eq(ns.Arrow.Chosen(), nil)
+        db.known, db.presents, ZONE, EbonholdGetPlayerPosition, db.toast = keepKnown, keepPresents, keepZone, keepPos, false; db.channel = false
     end
     -- minimap button
     local mini = assert(EbonkitMinimapButton, "no minimap button"); assert(mini:IsShown())

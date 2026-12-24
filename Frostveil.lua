@@ -54,10 +54,12 @@ local GROUP_SHARE_WAIT = 120     -- seconds between two whole lists sent to the 
 local KNOWN_LIMIT = 3000         -- places kept from other players
 local PENDING_LIMIT = 3000
 
-local WIDTH, HEIGHT, ROW_HEIGHT, ROWS = 470, 556, 18, 21
-local LIST_TOP = -162
+local WIDTH, HEIGHT, ROW_HEIGHT, ROWS = 470, 546, 18, 21
+local LIST_TOP = -156
+local PAD = 12
 local GIFT_ICON = "Interface\\Icons\\INV_Holiday_Christmas_Present_01"
 local PRESENT_ICON = "Interface\\Icons\\INV_Holiday_Christmas_Present_02"
+M.GIFT_ICON, M.PRESENT_ICON = GIFT_ICON, PRESENT_ICON
 local FILTERS = {
     { key = "all", label = "All", width = 50 },
     { key = "taken", label = "Taken", width = 62 },
@@ -601,6 +603,25 @@ local askedAgain, resent = {}, {}
 -- loud: say what a list brought even when nothing in it is new (a group member's list, or one
 -- the player said yes to). Lists that come by themselves from strangers only speak when they
 -- bring something, or chat fills up once many players have the addon.
+-- A find somebody just made that is new here: a notice on screen when it is in the zone the
+-- character is in, a chat line otherwise. A find that came through Frostveil Finder's channel
+-- gets no notice while that addon runs: it shows its own.
+local function Told(place, sender, what, count, viaFinder)
+    local db = DB()
+    local here = (GetRealZoneText and GetRealZoneText() or "") == place.z
+    local theirs = viaFinder and IsAddOnLoaded and IsAddOnLoaded("FrostveilFinder")
+    if db.toast and here and not theirs and ns.Toast and ns.Toast.Find(what, sender, place, count) then return end
+    local where = place.z .. ((place.s and place.s ~= "") and (", " .. place.s) or "")
+    if place.x and place.y then where = where .. string.format(" (%.1f, %.1f)", place.x, place.y) end
+    if what == "gift" then
+        ns.Print("|cffffd100" .. sender .. "|r found a Frostveil Gift you have not taken: " .. where .. ".")
+    elseif viaFinder then
+        ns.Print("|cffffd100" .. sender .. "|r opened a Frostveil Present where you have opened none: " .. where .. ".")
+    else
+        ns.Print("|cffffd100" .. sender .. "|r opened " .. count .. " Frostveil Present(s) where you have opened none: " .. where .. ".")
+    end
+end
+
 local function Take(sender, text, loud)
     local kind = text:sub(1, 1)
     if kind == "G" or kind == "P" or kind == "E" then listFrom[sender] = true end
@@ -608,19 +629,11 @@ local function Take(sender, text, loud)
     if kind == "F" then
         -- one gift somebody just opened
         local place = Decode(text:sub(3))
-        if place and Learn(place, sender) then
-            local where = place.z .. ((place.s and place.s ~= "") and (", " .. place.s) or "")
-            if place.x and place.y then where = where .. string.format(" (%.1f, %.1f)", place.x, place.y) end
-            ns.Print("|cffffd100" .. sender .. "|r found a Frostveil Gift you have not taken: " .. where .. ".")
-        end
+        if place and Learn(place, sender) then Told(place, sender, "gift", 1) end
     elseif kind == "S" then
         -- presents somebody just opened
         local place, count = DecodeSpot(text:sub(3))
-        if place and LearnSpot(place, count, sender) then
-            local where = place.z .. ((place.s and place.s ~= "") and (", " .. place.s) or "")
-            if place.x and place.y then where = where .. string.format(" (%.1f, %.1f)", place.x, place.y) end
-            ns.Print("|cffffd100" .. sender .. "|r opened " .. count .. " Frostveil Present(s) where you have opened none: " .. where .. ".")
-        end
+        if place and LearnSpot(place, count, sender) then Told(place, sender, "present", count) end
     elseif kind == "P" then
         local t = tally[sender]
         if not t then
@@ -945,14 +958,7 @@ function M.OnFinder(text, sender)
     Count("got", "Finder find")
     if sender ~= UnitName("player") then
         local what, place = FinderTake(zone, kind, x, y, height, sender)
-        if what then
-            local where = place.z .. string.format(" (%.1f, %.1f)", place.x, place.y)
-            if what == "gift" then
-                ns.Print("|cffffd100" .. sender .. "|r found a Frostveil Gift you have not taken: " .. where .. ".")
-            else
-                ns.Print("|cffffd100" .. sender .. "|r opened a Frostveil Present where you have opened none: " .. where .. ".")
-            end
-        end
+        if what then Told(place, sender, what, 1, true) end
         if Refresh then Refresh() end
     end
     return true
@@ -1257,26 +1263,37 @@ end
 local function CreateRow(index)
     local row = CreateFrame("Button", nil, frame)
     row:SetHeight(ROW_HEIGHT)
-    row:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, LIST_TOP - (index - 1) * ROW_HEIGHT)
-    row:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -34, LIST_TOP - (index - 1) * ROW_HEIGHT)
-    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    row:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD - 2, LIST_TOP - (index - 1) * ROW_HEIGHT)
+    row:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -26, LIST_TOP - (index - 1) * ROW_HEIGHT)
+    row:SetHighlightTexture(ns.Flat.WHITE, "ADD")
+    local light = row.GetHighlightTexture and row:GetHighlightTexture()
+    if light then light:SetVertexColor(1, 1, 1, 0.08) end
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+    -- a zone's line lies on a band
+    row.band = row:CreateTexture(nil, "BACKGROUND")
+    row.band:SetTexture(1, 1, 1, 0.06)
+    row.band:SetPoint("TOPLEFT", 0, -1)
+    row.band:SetPoint("BOTTOMRIGHT", 0, 0)
 
     row.icon = row:CreateTexture(nil, "ARTWORK")
     row.icon:SetSize(ROW_HEIGHT - 4, ROW_HEIGHT - 4)
-    row.icon:SetPoint("LEFT", 14, 0)
+    row.icon:SetPoint("LEFT", 18, 0)
     row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 
     row.right = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    row.right:SetPoint("RIGHT", 0, 0)
-    row.right:SetWidth(170)
+    row.right:SetPoint("RIGHT", -6, 0)
+    row.right:SetWidth(215)
+    row.right:SetHeight(ROW_HEIGHT)
     row.right:SetJustifyH("RIGHT")
+    row.right:SetWordWrap(false)
 
     row.left = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    row.left:SetPoint("LEFT", 0, 0)
+    row.left:SetPoint("LEFT", 6, 0)
     row.left:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
     row.left:SetJustifyH("LEFT")
     row.left:SetHeight(ROW_HEIGHT)
+    row.left:SetWordWrap(false)
 
     row:SetScript("OnEnter", RowTooltip)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1304,6 +1321,8 @@ local function UpdateRows()
             row:Hide()
         else
             row.icon:SetDesaturated(false)
+            if e.header then row.band:Show() else row.band:Hide() end
+            row.left:SetPoint("LEFT", e.header and 6 or 38, 0)   -- past the icon
             if e.header then
                 row.icon:Hide()
                 row.left:SetText((collapsed[e.zone] and "+ " or "- ") .. e.zone .. (e.here and "  |cff40ff40(you are here)|r" or ""))
@@ -1313,7 +1332,7 @@ local function UpdateRows()
             elseif e.gift then
                 row.icon:SetTexture(GIFT_ICON)
                 row.icon:Show()
-                row.left:SetText("        " .. Place(e.gift))
+                row.left:SetText(Place(e.gift))
                 row.left:SetTextColor(0.6, 0.6, 0.6)
                 row.right:SetText(e.gift.marked and "taken (marked)" or ("taken " .. When(e.gift.t)))
                 row.right:SetTextColor(0.6, 0.6, 0.6)
@@ -1321,7 +1340,7 @@ local function UpdateRows()
             elseif e.open then
                 row.icon:SetTexture(GIFT_ICON)
                 row.icon:Show()
-                row.left:SetText("        " .. Place(e.open))
+                row.left:SetText(Place(e.open))
                 row.left:SetTextColor(1, 1, 1)
                 if e.open.finder then
                     row.right:SetText("not taken? - Finder, " .. (e.open.from or "?"))
@@ -1333,7 +1352,7 @@ local function UpdateRows()
             elseif e.spot then
                 row.icon:SetTexture(PRESENT_ICON)
                 row.icon:Show()
-                row.left:SetText("        " .. Place(e.spot))
+                row.left:SetText(Place(e.spot))
                 local s = e.spot
                 local n, left = tonumber(s.n) or 0, M.SpotLeft(s)
                 if left > 0 then
@@ -1372,6 +1391,12 @@ local function UpdateHeader()
     else
         frame.gifts:SetText(("Gifts found: not known yet.   |cffff9933%d known, not taken|r"):format(#db.known))
     end
+    if found and total and total > 0 then
+        frame.bar:SetWidth(max(1, (WIDTH - 2 * PAD) * min(1, found / total)))
+        frame.bar:Show()
+    else
+        frame.bar:Hide()
+    end
     local presents, rewards = M.Presents()
     local text = "Presents opened |cff99d9ff" .. presents .. "|r"
     local out = RewardText(rewards, 3)
@@ -1385,7 +1410,7 @@ local function UpdateHeader()
     end
     frame.empty:SetText(#shown == 0 and (search ~= "" and "No place matches what you typed." or EMPTY[db.filter] or EMPTY.all) or "")
     for _, button in ipairs(frame.filters) do
-        if button.key == db.filter then button:LockHighlight() else button:UnlockHighlight() end
+        button:SetSelected(button.key == db.filter)
     end
 end
 
@@ -1398,12 +1423,12 @@ end
 
 -- ── Window ───────────────────────────────────────────────────────────────────
 local function Tip(widget, text)
-    widget:SetScript("OnEnter", function(self)
+    widget:HookScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(text, 1, 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    widget:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    widget:HookScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
 local function CreateWindow()
@@ -1412,12 +1437,7 @@ local function CreateWindow()
     frame:SetFrameStrata("MEDIUM")
     frame:SetToplevel(true)
     frame:SetClampedToScreen(true)
-    frame:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        tile = true, tileSize = 32, edgeSize = 32,
-        insets = { left = 11, right = 12, top = 12, bottom = 11 },
-    })
+    ns.Flat.Panel(frame)
     frame:EnableMouse(true)
     frame:SetMovable(true)
     frame:RegisterForDrag("LeftButton")
@@ -1437,13 +1457,8 @@ local function CreateWindow()
     -- not in UISpecialFrames: Escape leaves it open. Its close button, the minimap button and
     -- /ebonkit frostveil close it.
 
-    local title = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 18, -18)
-    title:SetText("Frostveil Gifts and Presents")
-
-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -6, -6)
-    close:SetScript("OnClick", function()
+    ns.Flat.TitleBar(frame, "Frostveil Gifts and Presents")
+    ns.Flat.Close(frame, function()
         wanted = false
         DB().open = false
         frame:Hide()
@@ -1459,24 +1474,29 @@ local function CreateWindow()
     end)
 
     frame.gifts = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    frame.gifts:SetPoint("TOPLEFT", 18, -42)
+    frame.gifts:SetPoint("TOPLEFT", PAD, -36)
+    -- how far along the 605 gifts are
+    local track = frame:CreateTexture(nil, "BORDER")
+    track:SetTexture(1, 1, 1, 0.08)
+    track:SetPoint("TOPLEFT", PAD, -54)
+    track:SetPoint("TOPRIGHT", -PAD, -54)
+    track:SetHeight(4)
+    frame.bar = frame:CreateTexture(nil, "ARTWORK")
+    frame.bar:SetTexture(0.25, 0.85, 0.35, 1)
+    frame.bar:SetPoint("TOPLEFT", PAD, -54)
+    frame.bar:SetHeight(4)
+    frame.bar:SetWidth(1)
     frame.presents = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    frame.presents:SetPoint("TOPLEFT", 18, -58)
+    frame.presents:SetPoint("TOPLEFT", PAD, -64)
     frame.fortune = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    frame.fortune:SetPoint("TOPLEFT", 18, -75)
-    local note = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    note:SetPoint("TOPLEFT", 18, -91)
-    note:SetTextColor(0.6, 0.6, 0.6)
-    note:SetText("Where you opened them, and the gifts other players told you of.")
+    frame.fortune:SetPoint("TOPLEFT", PAD, -81)
 
     -- filters on the left, sharing on the right
     frame.filters = {}
-    local x = 16
+    local x = PAD
     for i, filter in ipairs(FILTERS) do
-        local button = CreateFrame("Button", "EbonkitFrostveilFilter" .. i, frame, "UIPanelButtonTemplate")
-        button:SetSize(filter.width, 20)
-        button:SetPoint("TOPLEFT", x, -110)
-        button:SetText(filter.label)
+        local button = ns.Flat.Button("EbonkitFrostveilFilter" .. i, frame, filter.label, filter.width, 20)
+        button:SetPoint("TOPLEFT", x, -102)
         button.key = filter.key
         button:SetScript("OnClick", function(self)
             DB().filter = self.key
@@ -1485,25 +1505,19 @@ local function CreateWindow()
             Refresh()
         end)
         frame.filters[i] = button
-        x = x + filter.width + 2
+        x = x + filter.width + 3
     end
 
-    local party = CreateFrame("Button", "EbonkitFrostveilShareGroup", frame, "UIPanelButtonTemplate")
-    party:SetSize(52, 20)
-    party:SetPoint("TOPRIGHT", -14, -110)
-    party:SetText("Group")
+    local party = ns.Flat.Button("EbonkitFrostveilShareGroup", frame, "Group", 52, 20)
+    party:SetPoint("TOPRIGHT", -PAD, -102)
     party:SetScript("OnClick", function() ns.FrostveilShareGroup() end)
     Tip(party, "Sends every gift place you know to your party or raid.")
 
-    local share = CreateFrame("Button", "EbonkitFrostveilShare", frame, "UIPanelButtonTemplate")
-    share:SetSize(52, 20)
-    share:SetPoint("RIGHT", party, "LEFT", -2, 0)
-    share:SetText("Share")
+    local share = ns.Flat.Button("EbonkitFrostveilShare", frame, "Share", 52, 20)
+    share:SetPoint("RIGHT", party, "LEFT", -3, 0)
 
-    local box = CreateFrame("EditBox", "EbonkitFrostveilShareName", frame, "InputBoxTemplate")
-    box:SetSize(96, 20)
-    box:SetPoint("RIGHT", share, "LEFT", -4, 0)
-    box:SetAutoFocus(false)
+    local box = ns.Flat.EditBox("EbonkitFrostveilShareName", frame, 110, 20, "player, or target")
+    box:SetPoint("RIGHT", share, "LEFT", -3, 0)
     box:SetMaxLetters(24)
     local function ShareNow()
         ns.FrostveilShare(box:GetText())
@@ -1514,15 +1528,11 @@ local function CreateWindow()
     share:SetScript("OnClick", ShareNow)
     Tip(share, "Sends every gift place you know to the player named in the box, or to your target when the box is empty. They need Ebonkit and are asked first.")
 
-    local searchLabel = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    searchLabel:SetPoint("TOPLEFT", 18, -140)
-    searchLabel:SetText("Search")
-    local searchBox = CreateFrame("EditBox", "EbonkitFrostveilSearch", frame, "InputBoxTemplate")
-    searchBox:SetSize(200, 20)
-    searchBox:SetPoint("TOPLEFT", 66, -135)
-    searchBox:SetAutoFocus(false)
+    local searchBox = ns.Flat.EditBox("EbonkitFrostveilSearch", frame, WIDTH - 2 * PAD, 20, "Search: a zone, a subzone or a player")
+    searchBox:SetPoint("TOPLEFT", PAD, -128)
     searchBox:SetMaxLetters(40)
     searchBox:SetScript("OnTextChanged", function(self)
+        self:UpdateHint()
         local text = strtrim(self:GetText() or ""):lower()
         if text == search then return end
         search = text
@@ -1538,23 +1548,18 @@ local function CreateWindow()
     Tip(searchBox, "Type part of a zone, a subzone or a player's name. Escape clears it.")
 
     frame.empty = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    frame.empty:SetPoint("TOPLEFT", 24, LIST_TOP - 14)
+    frame.empty:SetPoint("TOPLEFT", PAD + 6, LIST_TOP - 14)
     frame.empty:SetPoint("TOPRIGHT", -40, LIST_TOP - 14)
     frame.empty:SetJustifyH("LEFT")
     frame.empty:SetTextColor(0.7, 0.7, 0.7)
 
     scroll = CreateFrame("ScrollFrame", "EbonkitFrostveilScroll", frame, "FauxScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 14, LIST_TOP)
-    scroll:SetPoint("BOTTOMRIGHT", -34, 14)
+    scroll:SetPoint("TOPLEFT", PAD - 2, LIST_TOP)
+    scroll:SetPoint("BOTTOMRIGHT", -26, PAD)
     scroll:SetScript("OnVerticalScroll", function(self, offset)
         FauxScrollFrame_OnVerticalScroll(self, offset, ROW_HEIGHT, UpdateRows)
     end)
-
-    -- a trough behind the scroll bar, so it reads as one when there is nothing to scroll
-    local trough = scroll:CreateTexture(nil, "BACKGROUND")
-    trough:SetTexture(0, 0, 0, 0.35)
-    trough:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 5, 0)
-    trough:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", 23, 0)
+    ns.Flat.ScrollBar(scroll)
 
     for i = 1, ROWS do rows[i] = CreateRow(i) end
 

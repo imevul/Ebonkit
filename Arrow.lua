@@ -244,8 +244,74 @@ function M.OnScreen(place)
     return (0.5 - nx / longest * 50) * width, (0.5 - ny / longest * 50) * height, false
 end
 
+-- A place the player picked (a pin on the map, a notice of a find): the arrow keeps to it
+-- until it is taken, passed over, or on another continent.
+local chosen
+
+local function Yards(place)
+    local x, y, z = Position()
+    if not (x and place.wx and place.wy) then return nil end
+    local dx, dy, dz = place.wx - x, place.wy - y, (place.wz or z) - z
+    return sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+local function Reachable(place)
+    local zone = GetRealZoneText and GetRealZoneText() or ""
+    local continent = Continent(zone)
+    return place.z == zone or (continent ~= nil and Continent(place.z) == continent)
+end
+
+local function StillOpen(place)
+    local db = DB()
+    for _, known in ipairs(db.known) do
+        if known == place then return true end
+    end
+    for _, spot in pairs(db.presents) do
+        if spot == place then return ns.Frostveil.SpotLeft(spot) > 0 end
+    end
+    return false
+end
+
+-- "412 m" to a place, nil when it cannot be told.
+function M.DistanceTo(place)
+    local yards = Yards(place)
+    return yards and Distance(yards) or nil
+end
+
+function M.Chosen() return chosen end
+
+-- Points the arrow at this place. False, with the reason in chat, when it cannot.
+function M.Choose(place)
+    local db = DB()
+    if not (db and place) then return false end
+    if type(EbonholdGetPlayerPosition) ~= "function" then
+        ns.Print("the arrow needs the client's position function, which is not there.")
+        return false
+    elseif not (place.wx and place.wy) then
+        ns.Print("no exact position is known for that one: the arrow cannot point to it.")
+        return false
+    elseif not Reachable(place) then
+        ns.Print("that one is on another continent: the arrow points to it once you are there.")
+        return false
+    end
+    skipped[place] = nil
+    chosen = place
+    if not db.arrow then
+        db.arrow = true
+        if ns.RefreshOptions then ns.RefreshOptions() end
+    end
+    M.Apply()
+    return true
+end
+
 local function Pick()
-    target, distance = M.Nearest()
+    if chosen and not (not skipped[chosen] and StillOpen(chosen) and Reachable(chosen)) then chosen = nil end
+    if chosen then
+        target, distance = chosen, Yards(chosen)
+        if not distance then target = nil end
+    else
+        target, distance = M.Nearest()
+    end
     if not target then
         frame.arrow:Hide(); frame.icon:Hide(); frame.marker:Hide()
         frame.name:SetText(""); frame.distance:SetText("")
@@ -408,6 +474,7 @@ end
 function ns.ArrowReset()
     DB().arrowPos = nil
     wipe(skipped)
+    chosen = nil
     if frame then
         frame:ClearAllPoints()
         frame:SetPoint("CENTER", UIParent, "CENTER", 0, 180)

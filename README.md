@@ -86,6 +86,20 @@ An addon cannot reach a website, so Ebonkit learns of updates from other players
 
 An arrow floats on screen and points to the nearest gift you have not taken, with its name and distance. It follows the camera: it points from where it sits to where the gift is on your screen, turns green once the gift is in view, and a gift in view also gets a small marker on the spot. Within 20 yards it says "about here". It appears only when such a gift is known on the continent you are on (inside an instance: in that instance). Drag it to move it, right-click it to pass over a gift until your next login. `/ebonkit arrow` or the options switch it off, `/ebonkit arrow reset` puts it back in place. It needs the position and screen functions of the Project Ebonhold client; without the screen one it turns with your character instead.
 
+### Pins on the world map
+
+Every gift and every heap of presents you have not opened gets a pin on the world map of its zone. Places close together share one pin. Click a pin and the arrow keeps to that place until it is taken; shift-click marks it as taken. Places that came through Frostveil Finder are drawn fainter. A pin is where the finder stood, so the box is about there.
+
+With Frostveil Finder installed as well, its map pins are hidden while Ebonkit's are on, so nothing is pinned twice (its minimap icons are left alone: Ebonkit has none). `/ebonkit pins` or the options switch Ebonkit's pins off, and the other addon's come back.
+
+### Notice of a find nearby
+
+When somebody finds a gift or opens presents in the zone you are in, at a place new to you, a small notice shows on screen for nine seconds instead of the chat line, with the place and the distance. Click it and the arrow points there; right-click puts it away; drag it to move it. Finds in other zones stay a chat line. A find that came through Frostveil Finder gets no notice while that addon runs, because it shows its own. `/ebonkit toast` switches the notice, `/ebonkit toast sound` its sound; `toast test` shows one, `toast reset` puts it back in place.
+
+### Look
+
+The tracker window, the notice and the pins are flat: a dark panel with a thin border and plain buttons, drawn with colours only (`Flat.lua`). Ebonkit's other windows still have the stock look.
+
 ## Minimap button
 
 Click: the Frostveil tracker. Shift-click: the Soul Ash achievements. Right-click: the options. Drag it around the minimap. `/ebonkit minimap` or the options hide it.

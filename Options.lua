@@ -361,7 +361,20 @@ Check("Listen to Frostveil Finder", COL[3], -462,
 ActionButton("Reset the arrow", COL[2], -464, 150, function()
     if ns.ArrowReset then ns.ArrowReset() end
 end)
-Note("Where you opened Frostveil Gifts and Presents, and the gifts other Ebonkit users told you of that you have not taken. /ebonkit frostveil opens it, /ebonkit share <name> sends your places to a player.", -494)
+Check("Pins on the world map", COL[1], -490,
+    function() return ns.db.frostveil.pins end,
+    function(v) ns.db.frostveil.pins = v end,
+    "A pin on the world map for every gift and every heap of presents you have not opened. Click a pin and the arrow points there; shift-click marks it as taken. With the addon Frostveil Finder running, its map pins are hidden while this is ticked, so nothing is pinned twice.")
+Check("Notice of a find nearby", COL[2], -490,
+    function() return ns.db.frostveil.toast end,
+    function(v) ns.db.frostveil.toast = v end,
+    "When somebody finds a gift or opens presents in the zone you are in, at a place new to you, a small notice shows on screen for some seconds instead of the chat line. Click it and the arrow points there. Drag it to move it; /ebonkit toast test shows one.")
+Check("... with a sound", COL[3], -490,
+    function() return ns.db.frostveil.toastSound end,
+    function(v) ns.db.frostveil.toastSound = v end,
+    "Plays the map ping with the notice.",
+    function() return ns.db.frostveil.toast end)
+Note("/ebonkit frostveil opens the tracker, /ebonkit share <name> sends your places to a player.", -520)
 
 page = panel
 

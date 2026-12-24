@@ -811,7 +811,8 @@ local function CreateWindow()
         frame:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
     end
     frame:Hide()
-    tinsert(UISpecialFrames, "EbonkitFrostveilFrame")   -- Escape closes it
+    -- not in UISpecialFrames: Escape leaves it open. Its close button, the minimap button and
+    -- /ebonkit frostveil close it.
 
     local title = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 18, -18)
@@ -821,6 +822,7 @@ local function CreateWindow()
     close:SetPoint("TOPRIGHT", -6, -6)
     close:SetScript("OnClick", function()
         wanted = false
+        DB().open = false
         frame:Hide()
     end)
     frame:SetScript("OnHide", function()
@@ -918,6 +920,7 @@ function ns.ToggleFrostveil()
     if not DB() then return end
     if not frame then CreateWindow() end
     wanted = not frame:IsShown()
+    DB().open = wanted   -- open again after a reload or the next login
     if wanted then frame:Show() else frame:Hide() end
 end
 
@@ -938,6 +941,13 @@ function M.Init()
     if not EMPTY[db.filter] then db.filter = "all" end
     db.announce, db.chars = nil, nil   -- settings of 1.3.0's first draft
     partySize = GetNumPartyMembers()
+    if db.open then
+        ns.After(1, function()
+            if not frame then CreateWindow() end
+            wanted = true
+            frame:Show()
+        end)
+    end
     for _, event in ipairs({ "CHAT_MSG_CHANNEL", "CHAT_MSG_CHANNEL_NOTICE", "CHAT_MSG_CHANNEL_NOTICE_USER", "CHAT_MSG_CHANNEL_JOIN", "CHAT_MSG_CHANNEL_LEAVE" }) do
         ChatFrame_AddMessageEventFilter(event, HideChannel)
     end

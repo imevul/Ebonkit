@@ -752,6 +752,9 @@ do
     Tick(2); win:Hide(); for i = 1, 30 do Tick(0.5) end; Fire("ZONE_CHANGED_NEW_AREA"); assert(not win:IsShown(), "back long after it was hidden")
     Ebonkit.ToggleFrostveil(); assert(win:IsShown()); Ebonkit.ToggleFrostveil(); Fire("PLAYER_ENTERING_WORLD"); assert(not win:IsShown(), "back after the player closed it")
     Ebonkit.ToggleFrostveil()
+    eq(ns.db.frostveil.open, true, "open state not remembered")
+    for _, name in ipairs(UISpecialFrames) do assert(name ~= "EbonkitFrostveilFrame", "Escape would close the tracker") end
+    win:Hide(); ns.Frostveil.Init(); Tick(1.1); assert(win:IsShown(), "not opened again at login")
     -- minimap button
     local mini = assert(EbonkitMinimapButton, "no minimap button"); assert(mini:IsShown())
     mini:Fire("OnEnter"); show(GameTooltip, "minimap tooltip")

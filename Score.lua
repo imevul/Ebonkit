@@ -286,19 +286,22 @@ end
 -- An estimate. What it assumes, none of which the server confirms:
 --   * A Torment is as hard as the square root of (monster health x monster damage), read from the
 --     server's own dungeon figures: Torment I 1.8 times Normal, X about 40, XXX about 650.
---   * Gear is measured against ordinary gear of the level (quest greens, dungeon blues at 80), and
---     counts with its 6th power. That makes each of the server's gear steps (Normal raid gear, then
---     the Torment I-III, IV-VII and VIII-IX versions) carry a character into the next step.
+--   * Gear is measured against the gear of a level 80 character about to start raiding, whatever
+--     the character's level: Torments are level 80 content. It counts with its 6th power, which
+--     puts Torment I at about a tenth over that gear (the first raid pieces) and makes each of
+--     the server's later gear steps carry a character about one step further.
 --   * The build is measured against a typical one: as many picks as the character has levels, each
 --     the best of three echoes its class can be offered (Resonance works that out per class and
 --     specialization, which keeps classes comparable). It counts with its 3rd power.
--- The skill tree, class trees and Prestige are in neither. The options have a correction for that:
--- a number of Torment levels added to the result.
+-- Both yardsticks were set on one character seen in game on 2026-12-24 (see GEAR_REFERENCE and
+-- PICK_SHARE). The skill tree, class trees and Prestige are in neither. The options have a
+-- correction for that: a number of Torment levels added to the result.
 local GEAR_POWER, BUILD_POWER = 6, 3
 local MAX_TORMENT = 30
 -- Share of the best-of-three yardstick a real build reaches: copies of one echo are worth less
--- each time, and the rarer echoes come up less often than the common ones.
-local PICK_SHARE = 0.7
+-- each time, and the rarer echoes come up less often than the common ones. The one build measured
+-- in game (69 picks, chosen with Resonance's scores) reached 0.47.
+local PICK_SHARE = 0.5
 
 -- Dungeon monsters: health and melee damage, times Normal, as the server's interface had them
 -- on 2026-12-24 (ProjectEbonhold.TormentTierData). Used when that table cannot be read.
@@ -325,13 +328,12 @@ local function Difficulty(torment)
     return sqrt(hp * damage)
 end
 
--- Gear score of ordinary gear by level, before weapon damage and armor: every slot filled with
--- quest greens while leveling, with dungeon blues (item level 187) at 80.
-local GEAR_BY_LEVEL = {
-    { 1, 20 }, { 10, 60 }, { 20, 150 }, { 30, 220 }, { 40, 300 }, { 50, 450 },
-    { 60, 700 }, { 70, 1100 }, { 75, 1900 }, { 80, 3050 },
-}
--- What weapon damage and armor add to that at level 80, as this module counts them.
+-- Gear score of a level 80 character about to start raiding (item level 200 to 213 in every slot,
+-- with the affixes and gems such gear carries), before weapon damage and armor. Measured on one
+-- character: a cloth caster at item level 204 scored 4,549, was on Normal and fell short of the
+-- raid boss that opens Torment I. The other classes are not measured.
+local GEAR_REFERENCE = 4400
+-- What weapon damage and armor add to that, as this module counts them.
 local WEAPON_REFERENCE = 400
 local ARMOR_REFERENCE = {
     WARRIOR = 310, PALADIN = 310, DEATHKNIGHT = 310, HUNTER = 175, SHAMAN = 175,
@@ -339,19 +341,9 @@ local ARMOR_REFERENCE = {
 }
 
 local function GearReference(c)
-    local level = max(1, min(80, c.level))
-    local top = GEAR_BY_LEVEL[#GEAR_BY_LEVEL][2]
-    local gear = top
-    for i = 2, #GEAR_BY_LEVEL do
-        local low, high = GEAR_BY_LEVEL[i - 1], GEAR_BY_LEVEL[i]
-        if level <= high[1] then
-            gear = low[2] + (high[2] - low[2]) * (level - low[1]) / (high[1] - low[1])
-            break
-        end
-    end
     local weapon = (c.role == "caster" or c.role == "healer") and 0 or WEAPON_REFERENCE
     local armor = (ARMOR_REFERENCE[c.class] or 50) * (c.tank and 4 or 1)
-    return gear + (weapon + armor) * gear / top
+    return GEAR_REFERENCE + weapon + armor
 end
 
 local function BuildReference(c, source)
@@ -368,13 +360,13 @@ end
 
 -- Returns the Torment the scores point to (0 = Normal), how far the character is toward the next
 -- one (0 to 1, nil at the top), and the two shares it comes from: gear and build, each against
--- its reference (1 = ordinary).
+-- its reference (1 = raid-entry gear, a typical build).
 function M.Torment(gear, build, source, c)
     c = c or Context()
-    -- the small constants keep the first levels, where every number is tiny, from swinging
-    local gearShare = (max(gear, 0) + 50) / (GearReference(c) + 50)
+    local gearShare = max(gear, 0) / GearReference(c)
     local buildShare = 1
     if source then
+        -- the constant keeps the first levels, where both numbers are tiny, from swinging
         buildShare = (max(build, 0) + 100) / (BuildReference(c, source) + 100)
     end
     local strength = gearShare ^ GEAR_POWER * buildShare ^ BUILD_POWER
@@ -446,7 +438,7 @@ end
 local function AddSummaryLines(tooltip, s)
     tooltip:AddDoubleLine("Gear score", ns.Number(s.gear), 1, 0.82, 0, 1, 1, 1)
     tooltip:AddDoubleLine("Average item level", tostring(s.itemLevel), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
-    tooltip:AddDoubleLine("Against ordinary gear of your level", Share(s.gearShare), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
+    tooltip:AddDoubleLine("Against raid-entry gear (level 80)", Share(s.gearShare), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
     tooltip:AddDoubleLine("Build score", ns.Number(s.build), 1, 0.82, 0, 1, 1, 1)
     tooltip:AddDoubleLine("Echoes held", tostring(s.copies), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
     if s.source then
@@ -475,7 +467,7 @@ function ns.ScoreReport()
     local s = M.Summary()
     ns.Print(("Gear %s (item level %d)  |  Build %s (%d echoes)  |  Player score |cff66ff66%s|r"):format(
         ns.Number(s.gear), s.itemLevel, ns.Number(s.build), s.copies, ns.Number(s.player)))
-    local text = ("Gear at %s of ordinary gear"):format(Share(s.gearShare))
+    local text = ("Gear at %s of raid-entry gear"):format(Share(s.gearShare))
     if s.source then text = text .. (", build at %s of a typical one"):format(Share(s.buildShare)) end
     text = text .. ": looks ready for |cffff8040" .. ns.TormentName(s.torment) .. "|r"
     if s.progress then text = text .. (" (%s of the way to %s)"):format(Share(s.progress), ns.TormentName(s.torment + 1)) end
@@ -498,9 +490,25 @@ local function UpdateSheet()
     sheet:Show()
     if not sheet:IsVisible() then return end
     local s = M.Summary()
-    sheet.text:SetText(("Gear |cffffffff%s|r   Player |cff66ff66%s|r   |cffff8040%s|r"):format(
-        ns.Number(s.gear), ns.Number(s.player), ns.TormentName(s.torment)))
-    sheet:SetWidth(max(60, sheet.text:GetStringWidth() + 8))
+    -- the item level plate is narrow (167 wide) and its list cuts off what sticks out: the line
+    -- is worded as long as fits, the gear score going first (it is in the tooltip)
+    local room = sheet.room or 163
+    local gear = "Gear |cffffffff" .. ns.Number(s.gear) .. "|r"
+    local player = "|cff66ff66" .. ns.Number(s.player) .. "|r"
+    local name = ns.TormentName(s.torment)
+    local torment = "|cffff8040" .. name .. "|r"
+    local short = "|cffff8040" .. name:gsub("^Torment ", "T ") .. "|r"
+    local wordings = {
+        gear .. "   Player " .. player .. "   " .. torment,
+        "Player " .. player .. "   " .. torment,
+        "Player " .. player .. "  " .. short,
+        player .. "  " .. short,
+    }
+    for i, wording in ipairs(wordings) do
+        sheet.text:SetText(wording)
+        if sheet.text:GetStringWidth() <= room or i == #wordings then break end
+    end
+    sheet:SetWidth(max(60, min(room, sheet.text:GetStringWidth()) + 4))
 end
 
 local function CreateSheet()
@@ -508,9 +516,12 @@ local function CreateSheet()
     sheet = CreateFrame("Frame", "EbonkitScoreSheet", PaperDollFrame)
     sheet:SetHeight(14)
     local anchor = CharacterModelFrame or PaperDollFrame
+    sheet.room = 200
     if CharacterItemLevelFrame then
-        -- this client's sheet has an item level plate under the model: the line sits on top of it
+        -- this client's sheet has an item level plate in its list of stats: the line sits on top of it
         sheet:SetPoint("BOTTOM", CharacterItemLevelFrame, "TOP", 0, 1)
+        local width = CharacterItemLevelFrame:GetWidth() or 0
+        sheet.room = (width > 60 and width or 167) - 4
     elseif anchor == PaperDollFrame then
         sheet:SetPoint("TOP", anchor, "TOP", 0, -62)
     else

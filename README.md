@@ -31,7 +31,7 @@ One button per Toolbelt feature the character owns, plus one per waystone shortc
 
 ## Gear score, player score, Torment
 
-Three numbers, on the character sheet (a line over the item level, hover for the details) and with `/ebonkit score`:
+Three numbers, on the character sheet (a line over the item level, shortened to fit: hover for the details) and with `/ebonkit score`:
 
 - **Gear score**: what the worn items are worth to this character, in points of a primary attribute. It uses the rates the server gives its own stat echoes (2 spell power, 3 attack power or 8 armor for a point; a rating point is worth 1.6), and counts Versatility and Mastery. Stats the character cannot use count less. Gems count by their quality, an affix by its rank (once per affix); enchants are not counted.
 - **Build score**: what the echoes held are worth, in the same points. With Resonance 1.2 or later loaded, every echo is scored for this character. Without it, each echo counts at the budget of its rarity.
@@ -39,7 +39,7 @@ Three numbers, on the character sheet (a line over the item level, hover for the
 
 Item tooltips get a gear score line, with the gain or loss against the piece worn in that slot.
 
-The **Torment** shown is an estimate, not a rule of the server. It compares the gear with ordinary gear of the character's level (dungeon blues at 80) and the build with a typical build of its class (one pick per level, each the best of three echoes offered), and sets the result against the server's own monster health and damage figures. Gear weighs more than the build: each of the server's gear steps carries the estimate into the next Torment step. The skill tree, the class trees and Prestige are not counted, so the options have a correction (Torment levels added or taken off) to line it up with what you actually clear.
+The **Torment** shown is an estimate, not a rule of the server. It compares the gear with that of a level 80 character about to start raiding (item level 200 to 213), whatever the character's level, and the build with a typical build of its class (one pick per level, each the best of three echoes offered), and sets the result against the server's own monster health and damage figures. Gear weighs more than the build: about a tenth over raid-entry gear reads as Torment I, and each later gear step carries the estimate about one Torment step further. Both yardsticks were set on a single character (a cloth caster), so other classes may read a step off. The skill tree, the class trees and Prestige are not counted, so the options have a correction (Torment levels added or taken off) to line it up with what you actually clear.
 
 ## Soul Ash achievements
 

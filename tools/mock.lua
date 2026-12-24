@@ -35,7 +35,7 @@ local function Region(kind, name, parent)
     function r:IsVisible() local f = self; while f do if not f.shown then return false end; f = f.parent end; return true end
     function r:SetText(v) assert(v == nil or type(v) == "string" or type(v) == "number", "SetText: bad value " .. type(v)); self.text = tostring(v or "") end
     function r:GetText() return self.text end
-    function r:GetStringWidth() return #self.text * 6 end
+    function r:GetStringWidth() return #(self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") * 6 end
     function r:GetStringHeight() return 12 * math.max(1, math.ceil(#self.text * 6 / math.max(self.width, 1))) end
     function r:GetWidth() return self.width end
     function r:GetHeight() return self.height end
@@ -95,6 +95,11 @@ end
 UIParent = Region("Frame", "UIParent")
 PaperDollFrame = CreateFrame("Frame", "PaperDollFrame", UIParent)
 CharacterModelFrame = CreateFrame("Frame", "CharacterModelFrame", PaperDollFrame)
+-- this client's sheet: an item level plate 167 wide, in a list that cuts off what sticks out
+if (arg and arg[3]) ~= "stocksheet" then
+    CharacterItemLevelFrame = CreateFrame("Frame", "CharacterItemLevelFrame", PaperDollFrame)
+    CharacterItemLevelFrame:SetWidth(167)
+end
 PaperDollFrame.shown = false
 UISpecialFrames = {}
 local function Tooltip(name)
@@ -313,16 +318,17 @@ print(("gear %d (%d%%)  build %d (%d echoes, %s, %d%%)  player %d  torment %d  p
     tostring(s.source), s.buildShare * 100, s.player, s.torment, tostring(s.progress)))
 eq(s.copies, 5, "echo copies"); eq(s.source, WITH_RESONANCE and "resonance" or "rarity", "build source")
 assert(s.build > 0 and s.player == s.gear + s.build)
--- a melee warrior at 80: ordinary gear is 3050 + 400 (weapon) + 310 (plate) = 3760, a typical build
+-- a melee warrior at 80: raid-entry gear is 4400 + 400 (weapon) + 310 (plate) = 5110, a typical build
 -- without Resonance 79 picks x 435 points x 0.26 = 8935
 local warrior = { class = "WARRIOR", level = 80, role = "melee", tank = false, unit = 26 }
-local G, B = 3760, 8935
+local G, B = 5110, 8935
 local function est(g, b, c) return (Score.Torment(G * g, B * b, "rarity", c or warrior)) end
-eq(est(1, 1), 0, "ordinary gear, typical build")
+eq(est(1, 1), 0, "raid-entry gear, typical build")
 eq(est(0, 0), 0, "nothing at all")
-eq(est(1.14, 1), 1, "item level 200")
-eq(est(1.28, 1), 2, "Normal raid gear")
-eq(est(1.42, 1), 3, "Torment I-III gear")
+eq(est(1.09, 1), 0, "a little raid gear")
+eq(est(1.14, 1), 1, "Normal raid gear")
+eq(est(1.28, 1), 2, "Torment I-III gear")
+eq(est(1.42, 1), 3, "better Torment I-III gear")
 eq(est(1.53, 1.15), 6, "Torment IV-VII gear, a better build")
 eq(est(1.67, 1.2), 9, "Torment VIII-IX gear, a good build")
 eq(est(1.8, 1.3), 14, "Torment X gear, a very good build")
@@ -341,7 +347,23 @@ local t0, _, _, buildShare = Score.Torment(G * 1.28, 0, nil, warrior); eq(t0, 2,
 assert(est(1.2, 1, { class = "MAGE", level = 80, role = "caster", tank = false, unit = 26 }) > est(1.2, 1), "caster reference")
 -- a tank's reference carries four times the armor
 assert(est(1.28, 1, { class = "WARRIOR", level = 80, role = "tank", tank = true, unit = 26 }) < est(1.28, 1), "tank reference")
--- low levels: an ordinary character stays on Normal
+-- the character the yardsticks were set on (2026-12-24): a level 70 cloth caster, item level 204,
+-- gear 4,549, a build at 0.94 of a typical one; on Normal, short of the boss that opens Torment I.
+-- The first version read Torment XXX: it measured the gear against level 70 leveling gear.
+do
+    local caster = { class = "PRIEST", level = 70, role = "caster", tank = false, unit = 24 }
+    -- a typical build without Resonance: picks x (60 + 0.65 x a Rare echo) x unit / 100
+    local function Typical(level) local unit = 10 + 0.2 * level; return (level - 1) * (60 + 65 * (30 + 1.5 * level) / unit) * unit / 100 end
+    local typical = Typical(70)
+    local t, progress, gearShare = Score.Torment(4549, typical * 0.93, "rarity", caster)
+    eq(t, 0, "the measured character"); eq(progress, 0, "its way to Torment I"); assert(math.abs(gearShare - 1.022) < 0.005, "its gear share: " .. gearShare)
+    eq((Score.Torment(4549 * 1.12, typical, "rarity", caster)), 1, "the same with raid gear")
+    -- the gear reference does not move with the level
+    local low = { class = "PRIEST", level = 20, role = "caster", tank = false, unit = 14 }
+    assert(math.abs(select(3, Score.Torment(4549, 0, "rarity", low)) - 1.022) < 0.005, "gear share at level 20")
+    eq((Score.Torment(150, Typical(20), "rarity", low)), 0, "leveling greens")
+end
+-- low levels: a character with nothing stays on Normal
 for level = 1, 80, 13 do
     local c = { class = "ROGUE", level = level, role = "melee", tank = false, unit = 10 + 0.2 * level }
     eq((Score.Torment(0, 0, "rarity", c)), 0, "no score at level " .. level)
@@ -367,7 +389,23 @@ eq(ns.Number(1234567), "1,234,567"); eq(ns.Number(141819904783221), "141,819,904
 -- ── 3. Character sheet and tooltips ──────────────────────────────────────────
 PaperDollFrame:Show(); PaperDollFrame:Fire("OnShow")
 local sheet = assert(EbonkitScoreSheet, "no sheet line")
-print("sheet: " .. sheet.text:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+local function plain(text) return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+print("sheet: " .. plain(sheet.text:GetText()))
+if CharacterItemLevelFrame then
+    -- the line never sticks out of the plate, whatever the numbers; the widest font the mock knows is 6 a letter
+    assert(sheet.text:GetStringWidth() <= 163, "sheet line wider than the plate")
+    local real = Score.Summary
+    for _, case in ipairs({ { 99, 150, 0 }, { 4549, 17245, 30 }, { 12345, 123456, 28 }, { 123456, 9876543, 28 } }) do
+        Score.Summary = function() return { gear = case[1], player = case[2], torment = case[3], build = 0, copies = 0, itemLevel = 1, gearShare = 1, buildShare = 1 } end
+        PaperDollFrame:Fire("OnShow")
+        local text = plain(sheet.text:GetText())
+        print("  sheet for " .. case[2] .. ": " .. text)
+        assert(text:find(ns.Number(case[2]), 1, true), "player score dropped")
+        assert(#text * 6 <= 163 or not text:find("Player"), "not the shortest wording: " .. text)
+        assert(sheet:GetWidth() <= 167, "sheet frame wider than the plate")
+    end
+    Score.Summary = real; PaperDollFrame:Fire("OnShow")
+end
 sheet:Fire("OnEnter"); show(GameTooltip, "sheet tooltip")
 local function tip(tt, link) tt:ClearLines(); tt:AddLine("Item"); tt.item = link; tt:Fire("OnTooltipSetItem"); return tt end
 show(tip(GameTooltip, Link(5)), "a better helm (expect a gain)")

@@ -8,7 +8,10 @@
 -- sends no list of them. So this module writes down where the character stands each time one of
 -- those lines arrives, and its window lists the places by zone.
 --
--- Players with Ebonkit can pass their gift places to each other (addon messages, whispered or in
+-- Gifts and presents are both boxes in the world, opened once each (said by a player, 2026-12-24).
+-- Only gifts are counted by the server (605); presents are kept by spot with a number.
+--
+-- Players with Ebonkit can pass their gift places and present spots to each other (addon messages, whispered or in
 -- the group). A place somebody else gave that is not near one of your own gifts is a gift you
 -- have not taken: that is the only way to know of one. A gift has no id the client can see, so
 -- two places are the same gift when they are close together.
@@ -33,6 +36,9 @@ local SEP = "\031"
 -- Two places are one gift when they are this close: in yards where both have world coordinates,
 -- else in hundredths of the zone map (a zone is a few thousand yards across).
 local SAME_YARDS, SAME_MAP = 12, 0.4
+-- Presents stand in heaps, and the place written down is where the character stood: openings
+-- this close together are one spot, with a count.
+local SPOT_YARDS, SPOT_MAP = 40, 1.5
 
 -- Sharing
 local PREFIX = "EbonkitFV1"      -- addon message prefix; the 1 is the format's version
@@ -40,6 +46,7 @@ local MESSAGE_BYTES = 230        -- an addon message carries 255 bytes, prefix i
 local SEND_EVERY = 0.25          -- seconds between two messages: four a second at most
 local RESEND_EVERY = 0.6         -- ... for a list that is asked for a second time
 local RESEND_WINDOW = 300        -- seconds a list can be asked for again
+local SPOT_WAIT = 6              -- seconds after the last present of a heap until the spot is told
 local REPEAT_FIND = 12           -- seconds until a find is told on the channel a second time
 local ASK_EVERY = 900            -- seconds between two "who knows more than I do?" on the channel
 local GROUP_SHARE_WAIT = 120     -- seconds between two whole lists sent to the party
@@ -114,7 +121,8 @@ end
 -- ── One gift, two places ─────────────────────────────────────────────────────
 -- Whether two places are the same gift. Places without any coordinates (inside an instance,
 -- without the client's position function) can only be told apart by zone and subzone.
-function M.Same(a, b)
+function M.Same(a, b, yards, map)
+    local SAME_YARDS, SAME_MAP = yards or SAME_YARDS, map or SAME_MAP
     local sameArea = (a.m and b.m and a.m == b.m) or a.z == b.z
     if not sameArea then return false end
     if a.wx and b.wx then
@@ -146,12 +154,57 @@ local function Learn(place, from)
     return true
 end
 
-local Refresh, ShareFind
+local Refresh, ShareFind, ShareSpot
+
+-- ── Present spots ────────────────────────────────────────────────────────────
+-- A spot: n presents opened there by the player, k the most anybody told of having opened
+-- there, from who told. A spot is left to do while n is below k (and it is not marked).
+local function FindSpot(place)
+    for _, spot in pairs(DB().presents) do
+        if type(spot) == "table" and M.Same(place, spot, SPOT_YARDS, SPOT_MAP) then return spot end
+    end
+end
+
+function M.SpotLeft(spot)
+    if spot.marked then return 0 end
+    return max(0, (tonumber(spot.k) or 0) - (tonumber(spot.n) or 0))
+end
+
+local function SpotCount()
+    local count = 0
+    for _ in pairs(DB().presents) do count = count + 1 end
+    return count
+end
+
+-- Takes a spot somebody else told of, with how many presents they opened there.
+-- Returns true when the spot is new here.
+local function LearnSpot(place, count, from)
+    count = min(max(floor(tonumber(count) or 1), 1), 9999)
+    local spot = FindSpot(place)
+    if spot then
+        if count > (tonumber(spot.k) or 0) then
+            spot.k = count
+            if not spot.from then spot.from = from end
+        end
+        return false
+    end
+    if SpotCount() >= KNOWN_LIMIT then return false end
+    place.n, place.k, place.from, place.t, place.r = 0, count, from, time(), {}
+    table.insert(DB().presents, place)
+    return true
+end
 
 -- A gift somebody told of that the player took before Ebonkit was watching: moved to the taken
 -- ones by hand, and back the same way.
 function M.MarkTaken(place)
     local db = DB()
+    for _, spot in pairs(db.presents) do
+        if spot == place then
+            spot.marked = true
+            if Refresh then Refresh() end
+            return true
+        end
+    end
     for i, k in ipairs(db.known) do
         if k == place then
             table.remove(db.known, i)
@@ -203,15 +256,18 @@ function M.OnMessage(message)
     else
         -- presents come many at a time: one entry per place, with what came out of them
         local zone, sub, map, x, y, wx, wy, wz = Here()
-        local key = zone .. SEP .. sub
-        local spot = db.presents[key]
-        if type(spot) ~= "table" then
-            spot = { z = zone, s = sub, n = 0, r = {} }
-            db.presents[key] = spot
+        local here = { z = zone, s = sub, m = map, x = x, y = y, wx = wx, wy = wy, wz = wz }
+        local spot = FindSpot(here)
+        if not spot then
+            spot = here
+            spot.n, spot.r = 0, {}
+            table.insert(db.presents, spot)
         end
         if type(spot.r) ~= "table" then spot.r = {} end
         spot.n = (tonumber(spot.n) or 0) + 1
-        spot.t, spot.m, spot.x, spot.y, spot.wx, spot.wy, spot.wz = time(), map, x, y, wx, wy, wz
+        spot.t = time()
+        if not spot.wx then spot.m, spot.x, spot.y, spot.wx, spot.wy, spot.wz = map, x, y, wx, wy, wz end
+        if ShareSpot then ShareSpot(spot) end
         local count, name = a:match("^(%d+)%s+(.+)$")
         if not count then count, name = 1, (a ~= "" and a or "nothing") end
         spot.r[name] = (tonumber(spot.r[name]) or 0) + tonumber(count)
@@ -244,6 +300,18 @@ local function Decode(text)
     if not (place.x and place.y) then place.x, place.y = nil, nil end
     if not (place.wx and place.wy) then place.wx, place.wy, place.wz = nil, nil, nil end
     return place
+end
+
+-- A present spot is a place with the number of presents opened there: "place~count", in
+-- "P^spot^spot..." (part of a whole list) and "S^spot" (presents just opened).
+local function EncodeSpot(spot)
+    return Encode(spot) .. "~" .. max(tonumber(spot.n) or 0, tonumber(spot.k) or 0)
+end
+
+local function DecodeSpot(text)
+    local place, count = text:match("^(.*)~(%d+)$")
+    place = place and Decode(place)
+    if place then return place, tonumber(count) end
 end
 
 -- The realm-wide way is a chat channel every Ebonkit joins when the player switches it on (an addon
@@ -345,6 +413,19 @@ function M.Share(channel, target, wait)
         text = text .. "^" .. piece
     end
     if text ~= "G" then Send(text, channel, target, wait) end
+    -- the present spots, before the end: older versions pass over them
+    text = "P"
+    for _, spot in pairs(DB().presents) do
+        if type(spot) == "table" and (spot.x or spot.wx) then
+            local piece = EncodeSpot(spot)
+            if #text + 1 + #piece > MESSAGE_BYTES then
+                Send(text, channel, target, wait)
+                text = "P"
+            end
+            text = text .. "^" .. piece
+        end
+    end
+    if text ~= "P" then Send(text, channel, target, wait) end
     Send("E~" .. #list .. "~" .. VERSION, channel, target, wait)
     if channel == "WHISPER" then sharedWith[target:lower()] = GetTime() else sharedGroupAt = GetTime() end
     return #list
@@ -370,6 +451,28 @@ ShareFind = function(gift)
     end
 end
 
+-- Presents just opened at a spot, told to the group and the channel. They are opened many at a
+-- time: the spot is told once, a few seconds after the last of them.
+local spotTold = {}
+ShareSpot = function(spot)
+    spotTold[spot] = GetTime()
+    ns.After(SPOT_WAIT, function()
+        if not spotTold[spot] or GetTime() - spotTold[spot] < SPOT_WAIT - 0.1 then return end   -- more came after
+        spotTold[spot] = nil
+        local db = DB()
+        if not (spot.x or spot.wx) then return end
+        local text = "S^" .. EncodeSpot(spot)
+        local channel = db.auto and GroupChannel()
+        if channel then Send(text, channel) end
+        if db.channel and ChannelId() then
+            Send(TAG .. text, "CHANNEL")
+            ns.After(REPEAT_FIND, function()
+                if DB().channel and ChannelId() then Send(TAG .. text, "CHANNEL") end
+            end)
+        end
+    end)
+end
+
 -- /ebonkit frostveil status: what the sharing did this session.
 function ns.FrostveilStatus()
     local db = DB()
@@ -380,7 +483,7 @@ function ns.FrostveilStatus()
         for _, key in ipairs(keys) do parts[#parts + 1] = key .. " x" .. t[key] end
         return #parts > 0 and table.concat(parts, ", ") or "nothing"
     end
-    ns.Print("Frostveil sharing - places: " .. #db.gifts .. " taken, " .. #db.known .. " not taken. Channel: "
+    ns.Print("Frostveil sharing - places: " .. #db.gifts .. " taken, " .. #db.known .. " not taken, " .. SpotCount() .. " present spot(s). Channel: "
         .. (db.channel and (ChannelId() and ("joined as " .. ChannelId()) or "on, not joined") or "off")
         .. ". Group sharing: " .. (db.auto and "on" or "off") .. ".")
     ns.Print("  sent: " .. List(stats.sent))
@@ -388,7 +491,7 @@ function ns.FrostveilStatus()
     local lists = {}
     for i = math.max(1, #stats.lists - 5), #stats.lists do lists[#lists + 1] = stats.lists[i] end
     ns.Print("  lists (arrived/announced): " .. (#lists > 0 and table.concat(lists, ", ") or "none"))
-    ns.Print("  F = one find, G = part of a list, E = end of a list, Q = question, A = answer, R = asked again.")
+    ns.Print("  F = one find, G = part of a list, E = end of a list, Q = question, A = answer, R = asked again, S = presents opened, P = present spots of a list.")
 end
 
 -- /ebonkit share <name>, the window's Share button. No name: the targeted player.
@@ -435,6 +538,24 @@ local function Take(sender, text, loud)
             if place.x and place.y then where = where .. string.format(" (%.1f, %.1f)", place.x, place.y) end
             ns.Print("|cffffd100" .. sender .. "|r found a Frostveil Gift you have not taken: " .. where .. ".")
         end
+    elseif kind == "S" then
+        -- presents somebody just opened
+        local place, count = DecodeSpot(text:sub(3))
+        if place and LearnSpot(place, count, sender) then
+            local where = place.z .. ((place.s and place.s ~= "") and (", " .. place.s) or "")
+            if place.x and place.y then where = where .. string.format(" (%.1f, %.1f)", place.x, place.y) end
+            ns.Print("|cffffd100" .. sender .. "|r opened " .. count .. " Frostveil Present(s) where you have opened none: " .. where .. ".")
+        end
+    elseif kind == "P" then
+        local t = tally[sender]
+        if not t then
+            t = { got = 0, new = 0 }
+            tally[sender] = t
+        end
+        for piece in text:gmatch("%^([^%^]+)") do
+            local place, count = DecodeSpot(piece)
+            if place and LearnSpot(place, count, sender) then t.spots = (t.spots or 0) + 1 end
+        end
     elseif kind == "G" then
         local t = tally[sender]
         if not t then
@@ -454,10 +575,16 @@ local function Take(sender, text, loud)
         local declared = tonumber(text:match("^E~(%d+)")) or t.got
         SeenVersion(text:match("^E~%d+~([%d%.]+)$"))
         stats.lists[#stats.lists + 1] = sender .. " " .. t.got .. "/" .. declared
+        local spots = t.spots or 0
+        if spots > 0 then loud = true end
         local short = t.got < declared
         if short and (not askedAgain[sender] or GetTime() - askedAgain[sender] > RESEND_WINDOW) then loud = loud or t.new > 0 end
-        if (t.got > 0 or declared > 0) and (loud or t.new > 0) then
+        if (t.got > 0 or declared > 0 or spots > 0) and (loud or t.new > 0) then
             local line = "|cffffd100" .. sender .. "|r shared " .. declared .. " Frostveil Gift place(s): " .. t.new .. " new to you."
+            if spots > 0 then
+                if declared == 0 and t.got == 0 then line = "|cffffd100" .. sender .. "|r shared Frostveil Present spots." end
+                line = line .. " Present spots new to you: " .. spots .. "."
+            end
             if t.got < declared then
                 line = line .. " Only " .. t.got .. " arrived"
                 if not askedAgain[sender] or GetTime() - askedAgain[sender] > RESEND_WINDOW then
@@ -541,13 +668,13 @@ function M.OnChannel(message, sender, _, _, _, _, _, _, name)
         return
     end
     local kind = text:sub(1, 1)
-    if kind == "F" then
+    if kind == "F" or kind == "S" then
         Take(sender, text)
     elseif kind == "Q" then
         -- "Q~count": only somebody who knows more places than the asker has something to give
         local theirs = tonumber(text:match("^Q~(%d+)")) or 0
         SeenVersion(text:match("^Q~%d+~([%d%.]+)$"))
-        if #Places() <= theirs or answering[sender] or (lastAnswer and GetTime() - lastAnswer < 30) then return end
+        if #Places() + SpotCount() <= theirs or answering[sender] or (lastAnswer and GetTime() - lastAnswer < 30) then return end
         answering[sender] = true
         ns.After(2 + math.random() * 10, function()
             if not answering[sender] then return end   -- somebody else answered
@@ -577,7 +704,7 @@ local function Ask()
         return
     end
     asked = GetTime()
-    Send(TAG .. "Q~" .. #Places() .. "~" .. VERSION, "CHANNEL")
+    Send(TAG .. "Q~" .. (#Places() + SpotCount()) .. "~" .. VERSION, "CHANNEL")
     ns.After(ASK_EVERY, Ask)
 end
 
@@ -704,12 +831,15 @@ local function Build()
                 z.gifts[#z.gifts + 1] = g
             end
         end
-        for _, spot in pairs(db.presents) do
-            if Wanted(spot) then
-                local z = Zone(spot.z or UNKNOWN)
-                z.spots[#z.spots + 1] = spot
-                z.presents = z.presents + (tonumber(spot.n) or 0)
-            end
+    end
+    for _, spot in pairs(db.presents) do
+        local left = M.SpotLeft(spot)
+        local mine = (tonumber(spot.n) or 0) > 0 or spot.marked
+        if Wanted(spot) and (filter == "all" or (filter == "taken" and mine) or (filter == "open" and left > 0)) then
+            local z = Zone(spot.z or UNKNOWN)
+            z.spots[#z.spots + 1] = spot
+            z.presents = z.presents + (tonumber(spot.n) or 0)
+            if left > 0 then z.todo = (z.todo or 0) + 1 end
         end
     end
     if filter ~= "taken" then
@@ -735,7 +865,11 @@ local function Build()
         if not collapsed[z.zone] then
             table.sort(z.open, ByPlace)
             table.sort(z.gifts, function(a, b) return (a.n or 0) > (b.n or 0) end)
-            table.sort(z.spots, ByPlace)
+            table.sort(z.spots, function(a, b)
+                local la, lb = M.SpotLeft(a) > 0, M.SpotLeft(b) > 0
+                if la ~= lb then return la end
+                return ByPlace(a, b)
+            end)
             for _, k in ipairs(z.open) do shown[#shown + 1] = { open = k } end
             for _, g in ipairs(z.gifts) do shown[#shown + 1] = { gift = g } end
             for _, spot in ipairs(z.spots) do shown[#shown + 1] = { spot = spot } end
@@ -786,10 +920,16 @@ local function RowTooltip(self)
         local s = e.spot
         GameTooltip:SetText("Frostveil Presents", 1, 1, 1)
         GameTooltip:AddLine(s.z .. ((s.s and s.s ~= "") and (", " .. s.s) or ""), 1, 0.82, 0)
-        GameTooltip:AddLine((s.n or 0) .. " opened, the last one " .. When(s.t), 0.8, 0.8, 0.8)
+        if (tonumber(s.n) or 0) > 0 then GameTooltip:AddLine(s.n .. " opened by you, the last one " .. When(s.t), 0.8, 0.8, 0.8) end
         local rewards = RewardText(s.r or {})
         if rewards ~= "" then GameTooltip:AddLine("Out of them: " .. rewards, 0.25, 1, 0.25, true) end
-        if s.x and s.y then GameTooltip:AddLine(string.format("Last one at %.1f, %.1f", s.x, s.y), 0.6, 0.6, 0.6) end
+        if s.x and s.y then GameTooltip:AddLine(string.format("Map: %.1f, %.1f", s.x, s.y), 0.6, 0.6, 0.6) end
+        if (tonumber(s.k) or 0) > 0 then GameTooltip:AddLine((s.from or "Somebody") .. " opened " .. s.k .. " here.", 0.8, 0.8, 0.8) end
+        if M.SpotLeft(s) > 0 then
+            GameTooltip:AddLine("Click: mark it as done. Right-click: forget what others told of it.", 0.5, 0.5, 0.5, true)
+        elseif s.marked then
+            GameTooltip:AddLine("Marked as done by you. Click to undo.", 0.5, 0.5, 0.5)
+        end
     else
         GameTooltip:SetText("Found before Ebonkit kept track", 1, 1, 1)
         GameTooltip:AddLine("The server counts these gifts as found, but Ebonkit was not watching when they were opened (or its list was made on another computer), so where they were is not known. A place somebody shares can be one of them and still show as not taken: click it there to mark it as taken.", 0.8, 0.8, 0.8, true)
@@ -806,6 +946,25 @@ local function RowClick(self, button)
     elseif e.gift and e.gift.marked and button ~= "RightButton" then
         GameTooltip:Hide()
         M.UnmarkTaken(e.gift)
+    elseif e.spot and button ~= "RightButton" then
+        if e.spot.marked then e.spot.marked = nil elseif M.SpotLeft(e.spot) > 0 then e.spot.marked = true else return end
+        GameTooltip:Hide()
+        Refresh()
+    elseif e.spot then
+        -- forget what others told: a spot never opened here goes, another keeps the player's own count
+        local presents = DB().presents
+        if (tonumber(e.spot.n) or 0) == 0 then
+            for key, spot in pairs(presents) do
+                if spot == e.spot then
+                    if type(key) == "number" then table.remove(presents, key) else presents[key] = nil end
+                    break
+                end
+            end
+        else
+            e.spot.k, e.spot.from = nil, nil
+        end
+        GameTooltip:Hide()
+        Refresh()
     elseif e.open and button ~= "RightButton" then
         GameTooltip:Hide()
         M.MarkTaken(e.open)
@@ -876,7 +1035,7 @@ local function UpdateRows()
                 row.icon:Hide()
                 row.left:SetText((collapsed[e.zone] and "+ " or "- ") .. e.zone .. (e.here and "  |cff40ff40(you are here)|r" or ""))
                 row.left:SetTextColor(1, 0.82, 0)
-                row.right:SetText(Counts(#e.gifts, #e.open, e.presents))
+                row.right:SetText(Counts(#e.gifts, #e.open + (e.todo or 0), e.presents))
                 row.right:SetTextColor(1, 0.82, 0)
             elseif e.gift then
                 row.icon:SetTexture(GIFT_ICON)
@@ -897,9 +1056,17 @@ local function UpdateRows()
                 row.icon:SetTexture(PRESENT_ICON)
                 row.icon:Show()
                 row.left:SetText("        " .. Place(e.spot))
-                row.left:SetTextColor(0.6, 0.85, 1)
-                row.right:SetText(Counts(0, 0, tonumber(e.spot.n) or 0))
-                row.right:SetTextColor(0.6, 0.85, 1)
+                local s = e.spot
+                local n, left = tonumber(s.n) or 0, M.SpotLeft(s)
+                if left > 0 then
+                    row.left:SetTextColor(1, 1, 1)
+                    row.right:SetText(n == 0 and ("none opened of " .. s.k .. " - from " .. (s.from or "?")) or (n .. " opened of " .. s.k))
+                    row.right:SetTextColor(1, 0.6, 0.2)
+                else
+                    row.left:SetTextColor(0.6, 0.85, 1)
+                    row.right:SetText((n == 0 and s.marked) and "presents (marked)" or Counts(0, 0, n))
+                    row.right:SetTextColor(0.6, 0.85, 1)
+                end
             else
                 row.icon:Hide()
                 row.left:SetText("Found before Ebonkit kept track")

@@ -72,6 +72,15 @@ function M.Nearest()
             if not bestSquare or square < bestSquare then best, bestSquare = place, square end
         end
     end
+    -- and the present spots with presents left
+    for _, spot in pairs(db.presents) do
+        if type(spot) == "table" and spot.wx and spot.wy and not skipped[spot] and ns.Frostveil.SpotLeft(spot) > 0
+            and (spot.z == zone or (continent and Continent(spot.z) == continent)) then
+            local dx, dy, dz = spot.wx - x, spot.wy - y, (spot.wz or z) - z
+            local square = dx * dx + dy * dy + dz * dz
+            if not bestSquare or square < bestSquare then best, bestSquare = spot, square end
+        end
+    end
     if best then return best, sqrt(bestSquare) end
 end
 
@@ -124,7 +133,7 @@ local function Pick()
         frame.name:SetText(""); frame.distance:SetText("")
         return
     end
-    frame.name:SetText((target.s and target.s ~= "") and target.s or target.z)
+    frame.name:SetText(((target.s and target.s ~= "") and target.s or target.z) .. (target.k and " |cff99d9ff(presents)|r" or ""))
     if distance <= ARRIVED then
         frame.arrow:Hide(); frame.icon:Show()
         frame.distance:SetText("|cff40ff40about here|r")
@@ -173,7 +182,7 @@ end
 
 local function OnEnter(self)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-    GameTooltip:SetText("Nearest Frostveil Gift not taken", 1, 1, 1)
+    GameTooltip:SetText((target and target.k) and "Nearest Frostveil Presents not opened" or "Nearest Frostveil Gift not taken", 1, 1, 1)
     if target then
         GameTooltip:AddLine(target.z .. ((target.s and target.s ~= "") and (", " .. target.s) or ""), 1, 0.82, 0)
         if target.x and target.y then GameTooltip:AddLine(string.format("Map: %.1f, %.1f", target.x, target.y), 0.8, 0.8, 0.8) end

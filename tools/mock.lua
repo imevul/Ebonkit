@@ -715,6 +715,7 @@ do
     end
     eq(#db.known, 1, "forgotten")
     -- somebody joins the party: the whole list, once
+    for i = 1, 40 do Tick(0.5) end   -- lets the presents opened above be told first
     SENT = {}; PARTY = 3; Fire("PARTY_MEMBERS_CHANGED"); for i = 1, 16 do Tick(0.5) end
     assert(#SENT >= 2 and SENT[#SENT][2]:find("^E~3~") and SENT[1][3] == "PARTY", "list not sent to the new member")
     SENT = {}; PARTY = 4; Fire("PARTY_MEMBERS_CHANGED"); for i = 1, 16 do Tick(0.5) end; eq(#SENT, 0, "sent again too soon")
@@ -810,6 +811,52 @@ do
     channel("EKF1:Q~999~99.1.0", "Early"); eq(#chat, lines + 1, "no update notice"); assert(chat[#chat]:find("newer Ebonkit is out", 1, true) and chat[#chat]:find("99.1.0", 1, true), chat[#chat])
     channel("EKF1:Q~999~99.2.0", "Earlier"); Fire("CHAT_MSG_ADDON", "EbonkitFV1", "E~0~99.3.0", "PARTY", "Mate"); eq(#chat, lines + 1, "told twice")
     channel("gibberish of another tongue", "Stranger"); SlashCmdList.EBONKIT("frostveil status")
+    -- present spots: told by others with a count, opened here, shared
+    do
+        for i = 1, 60 do Tick(0.5) end
+        local keepPresents, keepFilter, keepKnown = db.presents, db.filter, db.known
+        db.presents, db.filter, db.known = { { z = "Stormwind City", s = "Trade District", m = 28, x = 61, y = 70.2, wx = -8390, wy = 702, wz = 57, n = 6, r = { Frostflake = 6 }, t = time() } }, "all", {}
+        local lines = #chat
+        channel("EKF1:S^28~50~50~-8500~500~57~Westfall~Moonbrook~4", "Scout"); eq(#chat, lines + 1, "no line for a new present spot")
+        assert(chat[#chat]:find("Scout", 1, true) and chat[#chat]:find("opened 4 Frostveil Present(s) where you have opened none: Westfall, Moonbrook", 1, true), chat[#chat])
+        channel("EKF1:S^28~50.4~50.2~-8510~495~57~Westfall~Moonbrook~3", "Other"); channel("EKF1:S^28~61.2~70~-8380~700~57~Stormwind City~Trade District~9", "Scout")
+        eq(#chat, lines + 1, "a line for a spot known already"); eq(#db.presents, 2); eq(db.presents[1].k, 9); eq(db.presents[2].k, 4); eq(F.SpotLeft(db.presents[1]), 3); eq(F.SpotLeft(db.presents[2]), 4)
+        print("spots: " .. rowsText())
+        assert(rowsText():find("Moonbrook  50.0, 50.0 [none opened of 4 - from Scout]", 1, true) and rowsText():find("[6 opened of 9]", 1, true), rowsText())
+        assert(rowsText():find("1 not taken|r, 1 taken] | Sentinel Hill", 1, true), "header")
+        db.filter = "open"; Ebonkit.ToggleFrostveil(); Ebonkit.ToggleFrostveil(); assert(rowsText():find("Moonbrook", 1, true) and rowsText():find("opened of 9", 1, true), "not taken filter")
+        local function clickSpot(zone, button)
+            for _, f in ipairs(frames) do
+                if f.kind == "Button" and f.entry and f.shown and f.entry.spot and f.entry.spot.z == zone then f:Fire("OnEnter"); show(GameTooltip, "spot tooltip " .. zone); f:Fire("OnClick", button); return end
+            end
+            error("no spot row for " .. zone)
+        end
+        clickSpot("Westfall", "LeftButton"); assert(db.presents[2].marked and not rowsText():find("Moonbrook", 1, true), "not marked as done")
+        db.filter = "all"; Ebonkit.ToggleFrostveil(); Ebonkit.ToggleFrostveil(); assert(rowsText():find("[presents (marked)]", 1, true), rowsText())
+        clickSpot("Westfall", "LeftButton"); assert(not db.presents[2].marked, "not undone")
+        -- presents opened there: counted on the same spot, told once after the last of them
+        ZONE, SUBZONE, MAPPOS = "Westfall", "Moonbrook", { 0.505, 0.49 }; SAID = {}
+        sys("Frostveil Present opened: 1 Frostflake."); Tick(3); sys("Frostveil Present opened: 1 Frostflake."); eq(#db.presents, 2, "a second spot for the same heap"); eq(db.presents[2].n, 2); eq(F.SpotLeft(db.presents[2]), 2)
+        Tick(4); eq(#SAID, 0, "told before the heap was done"); for i = 1, 8 do Tick(0.5) end
+        eq(#SAID, 1, "spot not told once"); assert(SAID[1]:find("^EKF1:S%^28~50~50~%-8500~500~57~Westfall~Moonbrook~4$"), SAID[1])
+        sys("Frostveil Present opened: 1 Frostflake."); sys("Frostveil Present opened: 1 Frostflake."); eq(F.SpotLeft(db.presents[2]), 0); assert(rowsText():find("Moonbrook  50.0, 50.0 [4 presents]", 1, true), rowsText())
+        -- far from any spot: a new one
+        MAPPOS = { 0.9, 0.9 }; sys("Frostveil Present opened: 1 Frostflake."); eq(#db.presents, 3)
+        for i = 1, 60 do Tick(0.5) end
+        -- the whole list carries the spots, and a list from the group brings them
+        SENT = {}; F.Share("WHISPER", "Lodmage"); for i = 1, 12 do Tick(0.5) end
+        local sawP; for _, m in ipairs(SENT) do if m[2]:find("^P%^") then sawP = m[2] end end
+        assert(sawP and sawP:find("Trade District~9", 1, true) and sawP:find("Moonbrook~4", 1, true), tostring(sawP)); eq(SENT[#SENT][2]:match("^E~(%d+)~"), tostring(#db.gifts), "the end counts gifts only")
+        lines = #chat
+        Fire("CHAT_MSG_ADDON", "EbonkitFV1", "P^28~10~10~-8900~100~57~Westfall~The Dust Plains~7^28~50~50~-8500~500~57~Westfall~Moonbrook~2", "PARTY", "Mate"); Fire("CHAT_MSG_ADDON", "EbonkitFV1", "E~0~1.6.0", "PARTY", "Mate")
+        eq(#db.presents, 4); eq(#chat, lines + 1); assert(chat[#chat]:find("Present spots new to you: 1.", 1, true), chat[#chat]); eq(db.presents[2].k, 4, "a lower count took over")
+        clickSpot("Westfall", "RightButton")
+        -- the arrow takes a spot with presents left
+        eq(#db.presents, 3, "a spot never opened is forgotten whole")
+        local place = ns.Arrow.Nearest(); assert(place and place.k == 9, "the arrow takes a spot with presents left")
+        db.presents, db.filter, db.known = keepPresents, keepFilter, keepKnown; SAID = {}; SENT = {}
+        Ebonkit.ToggleFrostveil(); Ebonkit.ToggleFrostveil()
+    end
     db.channel = false; Ebonkit.Apply(); eq(GetChannelName("EbonkitFrostveil"), 0, "channel not left")
     UNITS.player = hadPlayer
     db.known = {}

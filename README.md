@@ -57,6 +57,10 @@ Neither the client nor the server says where the remaining gifts are. The only w
 
 A gift has no id the client can see, so two places count as the same gift when they are within about 12 yards (or 0.4 on the zone map when world coordinates are missing). A place is where the player stood, not the gift's exact spot. Gifts you found before Ebonkit was watching show as a number without a place, and such a gift can still appear as "not taken" when somebody shares it. The list is kept for the account. Nothing is sent to the server's own interface.
 
+### Presents
+
+Presents are boxes in the world like gifts, opened once each; they raise Frostveil Fortune but do not count towards the 605. The server gives no count for them, and the place written down is where you stood, so Ebonkit keeps them by spot: openings within 40 yards are one spot with a number. Spots are shared like gifts (in whole lists, and a few seconds after you opened the last present of a heap). A spot where somebody opened more presents than you shows as "2 opened of 4" or "none opened of 4" and counts as not taken; the arrow points to those too. Click such a spot to mark it as done, right-click to forget what others told of it.
+
 ### Search, mark as taken, sharing that repairs itself
 
 - The search box narrows the list to places whose zone, subzone or player name has what you type. Escape clears it.

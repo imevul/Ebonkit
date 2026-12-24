@@ -45,6 +45,10 @@ The **Torment** shown is an estimate, not a rule of the server. It compares the 
 
 For somebody else only the gear can be read (by inspecting), not the echoes. What the server does show is the Torment a player is on: it opens that player's chat lines ("[Torment X] ..."). Ebonkit remembers the highest one each player was seen with and adds it to the player's tooltip ("Seen on Torment X", with how long ago, and the last one seen when it is lower). `/ebonkit seen <name>`, or with a player targeted, prints it. It is only known for players who spoke while you were online, players on Normal carry no tag, and a player not seen for 60 days is forgotten.
 
+## Frostveil Gifts
+
+During the Frostveil event the server says in chat when you open a Frostveil Gift ("Gifts found: 14 / 605") or a Frostveil Present. Ebonkit writes down where you stood each time, and `/ebonkit frostveil` (or a key under Key Bindings) opens a window with those places by zone: each gift with its subzone, map coordinates and time, and the places presents were opened at with what came out of them. The header has the server's count of gifts found, the presents opened and the Frostveil Fortune bonus. Neither the client nor the server says where the remaining gifts are, so they can only be counted, and gifts found before Ebonkit was watching show as a number without a place. The list is kept for the account. Nothing is sent to the server.
+
 ## Soul Ash achievements
 
 `/ebonkit ashes` (or a key binding) lists the achievements that raise the Soul Ash multiplier for good: what each gives, how far it is, and the total earned. Sort by closest, biggest or category. Click a line to open the achievement, Shift-click to link it. On a fresh realm the old realm's Legacy achievements are left out.

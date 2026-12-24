@@ -12,6 +12,7 @@ wipe = function(t) for k in pairs(t) do t[k] = nil end; return t end
 local now = 1000
 function GetTime() return now end
 time = os.time
+date = os.date
 
 -- ── Frames ───────────────────────────────────────────────────────────────────
 local METHODS = {}
@@ -106,6 +107,14 @@ UNITS = {}   -- unit token -> { name, player }
 function UnitExists(unit) return UNITS[unit] ~= nil end
 function UnitIsPlayer(unit) return UNITS[unit] ~= nil and UNITS[unit].player end
 function UnitName(unit) return UNITS[unit] and UNITS[unit].name end
+ZONE, SUBZONE, MAPPOS = "Dun Morogh", "Kharanos", { 0.5, 0.5 }
+function GetRealZoneText() return ZONE end
+function GetSubZoneText() return SUBZONE end
+function SetMapToCurrentZone() end
+function GetCurrentMapAreaID() return 28 end
+function GetPlayerMapPosition() return MAPPOS[1], MAPPOS[2] end
+WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent); WorldMapFrame:Hide()
+function EbonholdGetPlayerPosition() return -9460.4, 62.1, 56.9, 1.2 end
 function GetRealmName() return "Roguelite - Fresh I" end
 local function Tooltip(name)
     local t = CreateFrame("GameTooltip", name, UIParent)
@@ -222,6 +231,7 @@ ACH = {
     [30007] = { "Level 80", false, 15101, { { "Reach level 80", false, 0, 1 } } },
     [30500] = { "Monster Hunter", false, 15211, { { "Kill monsters", false, 250000, 1000000 } } },
     [30600] = { "Dungeoneer", false, 15160, { { "A", true, 1, 1 }, { "B", true, 1, 1 }, { "C", false, 0, 1 }, { "D", false, 0, 1 } } },
+    [30984] = { "Frostveil", false, 15101, { { "Frostveil Gifts opened", false, 37, 100 } } },
     [6460] = { "Level 80 (Hardcore I)", false, 15301, { { "x", false, 0, 1 } } },
     [6461] = { "Level 80 (Hardcore II)", true, 15301, { { "x", true, 1, 1 } } },
 }
@@ -562,6 +572,58 @@ Ebonkit.ToggleOffering(); Tick(0.6); assert(panel:IsShown())
 ns.db.offering.hideInCombat = true; InCombatLockdown = function() return true end; Fire("PLAYER_REGEN_DISABLED"); Tick(0.6); assert(not panel:IsShown())
 InCombatLockdown = function() return false end; Fire("PLAYER_REGEN_ENABLED"); Tick(0.6); assert(panel:IsShown())
 panel:Fire("OnDragStart"); panel:Fire("OnDragStop"); assert(ns.db.offering.pos)
+
+-- ── 5b. Frostveil Gifts and Presents ─────────────────────────────────────────
+print("== Frostveil")
+do
+    local F = assert(ns.Frostveil, "no Frostveil module")
+    local k, a, b = F.Parse("Frostveil Gift opened. Gifts found: 14 / 605."); eq(k, "gift"); eq(a, 14); eq(b, 605)
+    k, a = F.Parse("|cffffff00Frostveil Present opened: 1 Frostflake.|r"); eq(k, "present"); eq(a, "1 Frostflake")
+    k, a, b = F.Parse("Frostveil Fortune: Soul Ashes gained +2360% until 2026-12-31 19:07."); eq(k, "fortune"); eq(a, 2360); eq(b, "2026-12-31 19:07")
+    eq(F.Parse("You open the Frostveil chest"), nil); eq(F.Parse("hello"), nil); eq(F.Parse(nil), nil)
+    eq((F.Gifts()), 37, "before any chat line: the achievement's counter")
+    SlashCmdList.EBONKIT("frostveil")
+    local win = assert(EbonkitFrostveilFrame, "no window"); assert(win:IsShown())
+    eq(EbonkitFrostveilScroll.count, 1, "only the gifts without a place"); eq(win.empty:GetText(), "")
+    local function rowsText()
+        local out = {}
+        for _, f in ipairs(frames) do
+            if f.kind == "Button" and f.entry and f.shown and f.left then out[#out + 1] = f.left:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", "") .. " [" .. f.right:GetText() .. "]" end
+        end
+        return table.concat(out, " | ")
+    end
+    local function sys(text) Fire("CHAT_MSG_SYSTEM", text) end
+    ZONE, SUBZONE, MAPPOS = "Elwynn Forest", "Goldshire", { 0.4213, 0.6531 }
+    sys("Frostveil Gift opened. Gifts found: 38 / 605."); sys("Frostveil Fortune: Soul Ashes gained +2360% until 2026-12-31 19:07.")
+    sys("Frostveil Gift opened. Gifts found: 38 / 605.")   -- the same line twice
+    ZONE, SUBZONE, MAPPOS = "Stormwind City", "Trade District", { 0.61, 0.702 }
+    for i = 1, 5 do sys("Frostveil Present opened: 1 Frostflake.") end
+    sys("Frostveil Present opened: 2 Candy Cane.")
+    SUBZONE, MAPPOS = "", { 0, 0 }
+    sys("Frostveil Gift opened. Gifts found: 39 / 605.")
+    eq(#ns.db.frostveil.gifts, 2, "gifts written down"); eq((F.Gifts()), 39)
+    local n, rewards = F.Presents(); eq(n, 6); eq(rewards.Frostflake, 5); eq(rewards["Candy Cane"], 2)
+    print("gifts: " .. win.gifts:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+    print("presents: " .. win.presents:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+    print("fortune: " .. win.fortune:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+    print("rows: " .. rowsText())
+    assert(win.gifts:GetText():find("39|r of 605", 1, true) and win.gifts:GetText():find("566 left, 2 with a known place", 1, true))
+    assert(rowsText():find("^%- Stormwind City  %(you are here%) %[1 gift, 6 presents%]"), "the current zone first")
+    assert(rowsText():find("Goldshire  42.1, 65.3 [#38", 1, true) and rowsText():find("Found before Ebonkit kept track [37 gifts]", 1, true))
+    eq(EbonkitFrostveilScroll.count, 6, "rows")
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.entry and f.shown and f.left then f:Fire("OnEnter"); if f.entry.spot then show(GameTooltip, "presents tooltip") end end
+    end
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.entry and f.entry.header and f.entry.zone == "Stormwind City" then f:Fire("OnClick"); break end
+    end
+    eq(EbonkitFrostveilScroll.count, 4, "a folded zone")
+    WorldMapFrame:Show(); sys("Frostveil Gift opened. Gifts found: 40 / 605."); WorldMapFrame:Hide()
+    eq(ns.db.frostveil.gifts[3].x, nil, "no map position taken while the world map is open"); eq(ns.db.frostveil.gifts[3].z, "Stormwind City")
+    Fire("ZONE_CHANGED_NEW_AREA"); EbonkitFrostveilScroll:Fire("OnVerticalScroll", 18)
+    Ebonkit.ToggleFrostveil(); assert(not win:IsShown())
+    sys("Frostveil Present opened: 1 Frostflake.")   -- with the window closed
+end
 
 -- ── 6. Options and the rest ──────────────────────────────────────────────────
 print("== options")

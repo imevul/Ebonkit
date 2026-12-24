@@ -330,6 +330,13 @@ ActionButton("Reset its position", COL[2], -338, 150, function()
 end)
 Note("The advisor only reads what the server already sent to its own interface. It never offers, takes a contract or accepts death for you.", -376)
 
+-- Frostveil Gifts
+Header("Frostveil Gifts", -416)
+ActionButton("Open the tracker", COL[1], -434, 150, function()
+    if ns.ToggleFrostveil then ns.ToggleFrostveil() end
+end)
+Note("Where you opened Frostveil Gifts and Presents, by zone, with the server's count of the gifts found. Also /ebonkit frostveil, or a key under Key Bindings.", -464)
+
 page = panel
 
 -- ── Wiring ───────────────────────────────────────────────────────────────────

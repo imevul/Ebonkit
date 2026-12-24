@@ -39,6 +39,10 @@ ns.defaults = {
         tooltip = true,      -- the Torment a player was seen on, on that player's tooltip
         players = {},        -- [realm][name] = { max, last, at }
     },
+    frostveil = {
+        gifts    = {},       -- { n, t, z, s, m, x, y, wx, wy, wz, c }: one per gift, where it was opened
+        presents = {},       -- [zone .. "\031" .. subzone] = { z, s, n, t, r = { [reward] = quantity }, ... }
+    },
     ashes = {
         sort   = "closest",  -- closest | biggest | category
         earned = false,      -- list the earned achievements too
@@ -189,13 +193,16 @@ SlashCmdList["EBONKIT"] = function(msg)
     elseif msg == "score" then
         if ns.ScoreReport then ns.ScoreReport() end
         return
+    elseif msg == "frostveil" or msg == "gifts" then
+        if ns.ToggleFrostveil then ns.ToggleFrostveil() end
+        return
     elseif msg == "ashes" or msg == "ash" then
         if ns.ToggleAshes then ns.ToggleAshes() end
         return
     elseif msg == "offering" then
         ns.db.offering.enabled = not ns.db.offering.enabled
     elseif msg == "help" then
-        ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | offering - show or hide the offering advisor")
+        ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | frostveil - where you opened Frostveil Gifts and Presents | offering - show or hide the offering advisor")
         ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | status - what The Whole Board automation saw")
         return
     else

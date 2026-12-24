@@ -29,6 +29,9 @@
 	<Binding name="EBONKIT_ASHES" header="EBONKITWINDOWS">
 		Ebonkit.ToggleAshes()
 	</Binding>
+	<Binding name="EBONKIT_FROSTVEIL">
+		Ebonkit.ToggleFrostveil()
+	</Binding>
 	<Binding name="EBONKIT_OFFERING">
 		Ebonkit.ToggleOffering()
 	</Binding>

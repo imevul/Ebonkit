@@ -146,8 +146,15 @@ local function IndexOf(list, place)
 end
 
 -- Takes a place somebody else gave. Returns true when it is a gift not known here yet.
+-- A place in the very corner of its map is no find: the other addon's players pass such entries
+-- around, one per zone (seen 2026-12-24: 45 of 118 places were at 1.0, 1.0, without a height).
+local function Junk(place)
+    return place.x ~= nil and place.y ~= nil and place.x < 1.5 and place.y < 1.5
+end
+
 local function Learn(place, from)
     local db = DB()
+    if Junk(place) then return false end
     if IndexOf(db.gifts, place) or IndexOf(db.known, place) then return false end
     if #db.known >= KNOWN_LIMIT then return false end
     place.from, place.t = from, time()
@@ -182,6 +189,7 @@ end
 -- code: one box of the heap, from an addon that tells of each box by itself; the count is then
 -- the number of different boxes heard of.
 local function LearnSpot(place, count, from, code)
+    if Junk(place) then return false end
     count = min(max(floor(tonumber(count) or 1), 1), 9999)
     local spot = FindSpot(place)
     if spot and code then
@@ -458,7 +466,11 @@ end
 -- wait: seconds between its messages, for a list that did not arrive whole the first time.
 local sharedWith, sharedGroupAt = {}, nil   -- who got a list lately: they may ask for it again
 function M.Share(channel, target, wait)
-    local list = Places()
+    -- what the other addon's players told is not passed on: nobody here saw it happen
+    local list = {}
+    for _, place in ipairs(Places()) do
+        if not place.finder then list[#list + 1] = place end
+    end
     local text = "G"
     for _, place in ipairs(list) do
         local piece = Encode(place)
@@ -472,7 +484,7 @@ function M.Share(channel, target, wait)
     -- the present spots, before the end: older versions pass over them
     text = "P"
     for _, spot in pairs(DB().presents) do
-        if type(spot) == "table" and (spot.x or spot.wx) then
+        if type(spot) == "table" and (spot.x or spot.wx) and not (spot.finder and (tonumber(spot.n) or 0) == 0) then
             local piece = EncodeSpot(spot)
             if #text + 1 + #piece > MESSAGE_BYTES then
                 Send(text, channel, target, wait)
@@ -868,6 +880,39 @@ local function FinderTake(zone, word, x, y, height, sender)
     end
 end
 
+-- Forgets what came from the other addon: everything, or only the entries that are no finds.
+-- Returns how many went.
+function M.ClearFinder(junkOnly)
+    local db = DB()
+    local gone = 0
+    for i = #db.known, 1, -1 do
+        local place = db.known[i]
+        if (place.finder and not junkOnly) or Junk(place) then
+            table.remove(db.known, i)
+            gone = gone + 1
+        end
+    end
+    local keys = {}
+    for key, spot in pairs(db.presents) do
+        if type(spot) == "table" and (tonumber(spot.n) or 0) == 0 and ((spot.finder and not junkOnly) or Junk(spot)) then keys[#keys + 1] = key end
+    end
+    table.sort(keys, function(a, b) return tostring(a) > tostring(b) end)
+    for _, key in ipairs(keys) do
+        db.presents[key] = nil
+        gone = gone + 1
+    end
+    -- the list part of the table stays without holes
+    local list, rest = {}, {}
+    for key, spot in pairs(db.presents) do
+        if type(key) == "number" then list[#list + 1] = { key, spot } else rest[key] = spot end
+    end
+    table.sort(list, function(a, b) return a[1] < b[1] end)
+    for i, entry in ipairs(list) do rest[i] = entry[2] end
+    db.presents = rest
+    if Refresh then Refresh() end
+    return gone
+end
+
 -- text: a chat line of the channel or an addon message. True when it was one of that addon's lines.
 function M.OnFinder(text, sender)
     local db = DB()
@@ -1137,7 +1182,11 @@ local function RowTooltip(self)
         GameTooltip:SetText("Frostveil Gift - not taken", 1, 0.6, 0.2)
         PlaceLines(k)
         GameTooltip:AddLine("Told by " .. (k.from or "?") .. ", " .. When(k.t), 0.6, 0.6, 0.6)
-        GameTooltip:AddLine("It is where they stood when they opened it. Opening it yourself moves it to the taken ones.", 0.5, 0.5, 0.5, true)
+        if k.finder then
+            GameTooltip:AddLine("Through the addon Frostveil Finder: less sure than a place from Ebonkit. Its players also pass on places somebody typed or marked by hand, and Ebonkit cannot tell which.", 1, 0.5, 0.3, true)
+        else
+            GameTooltip:AddLine("It is where they stood when they opened it. Opening it yourself moves it to the taken ones.", 0.5, 0.5, 0.5, true)
+        end
         GameTooltip:AddLine("Click: mark it as taken (you opened it before Ebonkit kept track).", 0.5, 0.5, 0.5, true)
         GameTooltip:AddLine("Right-click: forget this place.", 0.5, 0.5, 0.5)
     elseif e.spot then
@@ -1274,8 +1323,13 @@ local function UpdateRows()
                 row.icon:Show()
                 row.left:SetText("        " .. Place(e.open))
                 row.left:SetTextColor(1, 1, 1)
-                row.right:SetText("not taken - from " .. (e.open.from or "?"))
-                row.right:SetTextColor(1, 0.6, 0.2)
+                if e.open.finder then
+                    row.right:SetText("not taken? - Finder, " .. (e.open.from or "?"))
+                    row.right:SetTextColor(0.85, 0.7, 0.45)
+                else
+                    row.right:SetText("not taken - from " .. (e.open.from or "?"))
+                    row.right:SetTextColor(1, 0.6, 0.2)
+                end
             elseif e.spot then
                 row.icon:SetTexture(PRESENT_ICON)
                 row.icon:Show()
@@ -1532,6 +1586,7 @@ function M.Init()
     if type(db.known) ~= "table" then db.known = {} end
     if not EMPTY[db.filter] then db.filter = "all" end
     db.announce, db.chars = nil, nil   -- settings of 1.3.0's first draft
+    M.ClearFinder(true)                -- 1.7.0 took the other addon's corner entries
     -- 1.4.0 had the realm-wide channel off unless asked for; it is on by default since 1.4.1
     if not db.channelDefaultOn then
         db.channelDefaultOn = true

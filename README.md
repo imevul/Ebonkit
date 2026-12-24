@@ -61,6 +61,8 @@ Neither the client nor the server says where the remaining gifts are. The only w
 
 A gift has no id the client can see, so two places count as the same gift when they are within about 12 yards (or 0.4 on the zone map when world coordinates are missing). A place is where the player stood, not the gift's exact spot. Gifts you found before Ebonkit was watching show as a number without a place, and such a gift can still appear as "not taken" when somebody shares it. The list is kept for the account. Nothing is sent to the server's own interface.
 
+The marker's place on screen: the client's projection has the direction of a point right but not the size of the view (on a very wide screen its points were about 1.8 times too far from the middle). Ebonkit measures the view the projection uses and scales it to the view the game draws, from the screen's shape and the Camera FoV setting. `/ebonkit arrow check` shows the numbers; `/ebonkit arrow scale 0.55` (or two numbers, sideways and up-down) sets the factors by hand, `off` leaves the client's numbers alone, `auto` goes back to measuring.
+
 ### Presents
 
 Presents are boxes in the world like gifts, opened once each; they raise Frostveil Fortune but do not count towards the 605. The server gives no count for them, and the place written down is where you stood, so Ebonkit keeps them by spot: openings within 40 yards are one spot with a number. Spots are shared like gifts (in whole lists, and a few seconds after you opened the last present of a heap). A spot where somebody opened more presents than you shows as "2 opened of 4" or "none opened of 4" and counts as not taken; the arrow points to those too. Click such a spot to mark it as done, right-click to forget what others told of it.
@@ -74,7 +76,7 @@ Presents are boxes in the world like gifts, opened once each; they raise Frostve
 
 ### Finds from Frostveil Finder
 
-[Frostveil Finder](https://github.com/myAgentic/Moophistos-Addons) is another addon for the same gifts. Its players tell their finds in the chat channel "Frostveil". Ebonkit joins that channel and takes those gifts and presents into your list; with the server interface's map borders they get world coordinates, so the arrow works for them. Its coded lines are hidden from chat, what people type there is not. Ebonkit only listens: it sends nothing in that addon's form. `/ebonkit finder` or the options switch it off and leave the channel.
+[Frostveil Finder](https://github.com/myAgentic/Moophistos-Addons) is another addon for the same gifts. Its players tell their finds in the chat channel "Frostveil". Ebonkit joins that channel and takes those gifts and presents into your list; with the server interface's map borders they get world coordinates, so the arrow works for them. Its coded lines are hidden from chat, what people type there is not. Ebonkit only listens: it sends nothing in that addon's form. `/ebonkit finder` or the options switch it off and leave the channel. Its places are less sure than Ebonkit's own: that addon's players also pass on places somebody typed or marked by hand. They show as "not taken? - Finder", are never passed on by Ebonkit, and entries in the corner of a map (1.0, 1.0), which that network carries for many zones, are dropped. `/ebonkit finder clear` forgets everything that came from it.
 
 ### Update notice
 

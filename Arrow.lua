@@ -108,14 +108,132 @@ function M.Turn(x, y, facing, tx, ty)
     return (turn + pi) % (2 * pi) - pi
 end
 
+-- ── Where on the screen ──────────────────────────────────────────────────────
+-- The client's projection (EbonholdWorldToScreen) has the direction right but not the size of the
+-- view: on a 5120 x 1440 screen its points were about 1.8 times too far from the middle, to the
+-- side and up and down alike (seen 2026-12-24), as if it took the view to be 90 degrees wide
+-- whatever the screen. So Ebonkit measures the view the projection uses and scales it to the
+-- view the game draws.
+--
+-- Measuring: a projection is
+--   x on screen = (point along the camera's right) / depth / a,   y on screen = (... up) / depth / b
+-- with a and b the half width and half height of the view at one yard. "x on screen times depth"
+-- therefore changes evenly as a point is moved through the world, by 1/a per yard at most, and
+-- the same for y with 1/b. Four points around the character give both.
+--
+-- The view the game draws: this client keeps the height of the view and widens it with the
+-- screen. Its camera's field of view (the CVar cameraFov, 100 unless changed; 100 is the stock
+-- 90 degrees) times 0.6 is the angle from top to bottom, which is the figure tools for this
+-- client version use. Not checked against the game's own code: /ebonkit arrow scale sets the
+-- factors by hand if it is off.
+--
+-- The correction is only used when the measured numbers look like a camera at all (the three
+-- directions at right angles, depth in yards).
+local CHECK_EVERY, STEP = 3, 5
+local scaleX, scaleY, checkedAt, measured = 1, 1, nil, nil
+
+local function Project(x, y, z)
+    local ok, nx, ny, depth = pcall(EbonholdWorldToScreen, x, y, z)
+    if not ok or not (tonumber(nx) and tonumber(ny) and tonumber(depth)) then return nil end
+    return nx * depth, ny * depth, depth
+end
+
+-- Half width and half height of the view the game draws, at one yard.
+function M.TrueView()
+    local fov = tonumber(GetCVar and GetCVar("cameraFov")) or 100
+    if fov < 30 or fov > 170 then fov = 100 end
+    local half = math.tan(fov * pi / 200 * 0.6 / 2)
+    return half * UIParent:GetWidth() / UIParent:GetHeight(), half, fov
+end
+
+-- Returns the factors for x and y, and fills `measured` for /ebonkit arrow check.
+function M.Measure()
+    measured = { ok = false }
+    local px, py, pz = Position()
+    if not px or type(EbonholdWorldToScreen) ~= "function" then measured.why = "no position or no projection"; return 1, 1 end
+    local a0, b0, d0 = Project(px, py, pz)
+    local a1, b1, d1 = Project(px + STEP, py, pz)
+    local a2, b2, d2 = Project(px, py + STEP, pz)
+    local a3, b3, d3 = Project(px, py, pz + STEP)
+    if not (a0 and a1 and a2 and a3) then measured.why = "the projection gave nothing"; return 1, 1 end
+    local gx = { (a1 - a0) / STEP, (a2 - a0) / STEP, (a3 - a0) / STEP }
+    local gy = { (b1 - b0) / STEP, (b2 - b0) / STEP, (b3 - b0) / STEP }
+    local gd = { (d1 - d0) / STEP, (d2 - d0) / STEP, (d3 - d0) / STEP }
+    local function Length(v) return sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3]) end
+    local function Dot(u, v) return u[1] * v[1] + u[2] * v[2] + u[3] * v[3] end
+    local lx, ly, ld = Length(gx), Length(gy), Length(gd)
+    measured.depth = ld
+    if lx < 0.01 or ly < 0.01 or ld < 0.01 then measured.why = "the projection does not move with the point"; return 1, 1 end
+    measured.wide, measured.high = 1 / lx, 1 / ly   -- the view as the projection has it
+    measured.trueWide, measured.trueHigh, measured.fov = M.TrueView()
+    measured.skew = math.max(abs(Dot(gx, gy)) / (lx * ly), abs(Dot(gx, gd)) / (lx * ld), abs(Dot(gy, gd)) / (ly * ld))
+    if abs(ld - 1) > 0.05 or measured.skew > 0.05 then measured.why = "the numbers do not look like a camera"; return 1, 1 end
+    local fx, fy = measured.wide / measured.trueWide, measured.high / measured.trueHigh
+    measured.x, measured.y = fx, fy
+    if fx < 0.2 or fx > 5 or fy < 0.2 or fy > 5 then measured.why = "the factors are out of range"; return 1, 1 end
+    measured.ok = true
+    return fx, fy
+end
+
+-- The factors in use: the player's own, else the measured ones, looked at again now and then.
+local function Scale()
+    local set = DB() and DB().arrowScale
+    if type(set) == "table" then return tonumber(set[1]) or 1, tonumber(set[2]) or 1 end
+    if set == false then return 1, 1 end
+    local now = GetTime()
+    if not checkedAt or now - checkedAt > CHECK_EVERY then
+        checkedAt = now
+        scaleX, scaleY = M.Measure()
+    end
+    return scaleX, scaleY
+end
+
+-- /ebonkit arrow check, /ebonkit arrow scale auto | off | <x> [<y>]
+function ns.ArrowCheck()
+    M.Measure()
+    local m = measured
+    local set = DB().arrowScale
+    ns.Print("arrow, place on screen: " .. (type(set) == "table" and string.format("factors set by you, %.3f and %.3f", set[1], set[2])
+        or set == false and "left as the client gives it" or "measured") .. ".")
+    if m.wide then
+        ns.Print(string.format("  the client's projection takes the view to be %.3f wide and %.3f high (half, at one yard); depth scale %.3f, skew %.3f.", m.wide, m.high, m.depth or 0, m.skew or 0))
+        ns.Print(string.format("  the game draws %.3f wide and %.3f high (camera FoV %d, screen %.2f to 1).", m.trueWide, m.trueHigh, m.fov, UIParent:GetWidth() / UIParent:GetHeight()))
+    end
+    if m.ok then
+        ns.Print(string.format("  factors: %.3f sideways, %.3f up and down%s", m.x, m.y, (abs(m.x - 1) < 0.02 and abs(m.y - 1) < 0.02) and " (the client has it right)." or "."))
+    else
+        ns.Print("  not measured: " .. tostring(m.why) .. ".")
+    end
+end
+
+function ns.ArrowScale(text)
+    local db = DB()
+    local x, y = text:match("^(%S+)%s*(%S*)$")
+    x, y = tonumber(x), tonumber(y)
+    if text == "auto" then db.arrowScale = nil
+    elseif text == "off" then db.arrowScale = false
+    elseif x and x >= 0.1 and x <= 10 and (not y or (y >= 0.1 and y <= 10)) then db.arrowScale = { x, y or x }
+    else
+        ns.Print("arrow scale: auto (measured), off, or factors like 0.55 (both ways) or 0.55 0.6 (sideways, up and down). Smaller pulls the marker towards the middle of the screen.")
+        return
+    end
+    checkedAt = nil
+    ns.ArrowCheck()
+end
+
 -- Where the place is on the screen, in UIParent's units from its bottom left corner, and whether
 -- it is in view. A place behind the camera gets a point far off screen on the side it is on.
 -- nil when the client cannot say (no function, no camera).
 function M.OnScreen(place)
     if type(EbonholdWorldToScreen) ~= "function" then return nil end
-    local ok, nx, ny, depth = pcall(EbonholdWorldToScreen, place.wx, place.wy, (place.wz or 0) + MARKER_LIFT)
+    -- a place told without its height is taken to be level with the character
+    local height = place.wz
+    if not height then height = select(3, Position()) or 0 end
+    local ok, nx, ny, depth = pcall(EbonholdWorldToScreen, place.wx, place.wy, height + MARKER_LIFT)
     if not ok or not (tonumber(nx) and tonumber(ny)) then return nil end
     depth = tonumber(depth) or 1
+    local fx, fy = Scale()
+    nx, ny = nx * fx, ny * fy
     local width, height = UIParent:GetWidth(), UIParent:GetHeight()
     if depth > 0 then
         local inView = abs(nx) < IN_VIEW and abs(ny) < IN_VIEW

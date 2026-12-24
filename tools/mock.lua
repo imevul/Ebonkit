@@ -895,9 +895,20 @@ do
         assert(hide(nil, "CHAT_MSG_CHANNEL", "FV1 have;1/1;14=3.555", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil") == true)
         assert(not hide(nil, "CHAT_MSG_CHANNEL", "anyone in Tanaris?", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil"), "talk hidden")
         LOADED = { FrostveilFinder = true }; assert(not hide(nil, "CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;30.00;30.00;12", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil")); LOADED = nil
+        -- its places are marked as less sure, are not passed on, and its corner entries are no finds
+        assert(rowsText():find("[not taken? - Finder, Moo]", 1, true), rowsText())
+        finder("FV1;Westfall;Gift;1.00;1.00;", "Junk"); finder("FV1 list;Elwynn Forest;1/1;Gift;1.00;1.00;;Present;1.00;1.00;", "Junk"); eq(#db.known, 4, "a corner entry taken"); eq(#db.presents, 1)
+        SENT = {}; F.Share("WHISPER", "Lodmage"); for i = 1, 12 do Tick(0.5) end
+        for _, m in ipairs(SENT) do assert(not m[2]:find("Westfall", 1, true) and not m[2]:find("^P"), "the other addon's places are passed on: " .. m[2]) end
+        eq(SENT[#SENT][2]:match("^E~(%d+)~"), "1")
+        -- corner entries taken by 1.7.0 go at login, the rest on request
+        table.insert(db.known, { z = "Tanaris", s = "", x = 1, y = 1, m = 162, finder = true, from = "Old" }); table.insert(db.presents, { z = "Tanaris", s = "", x = 1, y = 1, n = 0, k = 1, finder = true })
+        eq(F.ClearFinder(true), 2); eq(#db.known, 4); eq(#db.presents, 1)
+        lines = #chat; SlashCmdList.EBONKIT("finder clear"); eq(#db.known, 0); eq(#db.presents, 0); assert(chat[#chat]:find("forgot 5 place", 1, true), chat[#chat])
+        finder("FV1;Westfall;Gift;57.60;53.60;33", "Moo"); eq(#db.known, 1)
         -- off: nothing taken, and the channel Ebonkit joined is left
         SlashCmdList.EBONKIT("finder"); eq(db.finder, false); eq(GetChannelName("Frostveil"), 0, "channel not left")
-        finder("FV1;Westfall;Gift;80.00;80.00;12", "Moo"); eq(#db.known, 4, "taken while off")
+        finder("FV1;Westfall;Gift;80.00;80.00;12", "Moo"); eq(#db.known, 1, "taken while off")
         SlashCmdList.EBONKIT("frostveil status")
         SlashCmdList.EBONKIT("finder"); eq(GetChannelName("Frostveil"), 5)
         db.presents, db.known, db.gifts = keepPresents, keepKnown, keepGifts
@@ -978,6 +989,54 @@ do
         nx, ny, depth = 0.5, 0, -10; Tick(0.1); near(arrow.turn * 100, 157, "behind the camera: mirrored back"); assert(not marker:IsShown())
         nx, ny, depth = 0, 0, 10; Tick(0.1); assert(marker:IsShown()); eq(marker.text:GetText(), "274 m")
         EbonholdWorldToScreen = function() return nil end; Tick(0.1); near(arrow.turn * 100, 157, "no camera: by the character's facing"); assert(not marker:IsShown())
+        -- where on the screen: a projection that takes the view to be 90 degrees wide whatever the screen
+        do
+            UIParent:SetSize(3200, 900)                       -- 32:9, like the screen it was seen on
+            local aspect = 3200 / 900
+            local trueHigh = math.tan(0.3 * math.pi / 2)      -- camera FoV 100: 0.6 x 90 degrees from top to bottom
+            local trueWide = trueHigh * aspect
+            local tw, th, fov = ns.Arrow.TrueView(); near(th * 1000, trueHigh * 1000); near(tw * 1000, trueWide * 1000); eq(fov, 100)
+            local cam = { x = -30, y = 0, z = 10 }            -- behind the character, looking north and a little down
+            local pitch = -0.3
+            local wide, high = 1, 1 / aspect                  -- half width and height as the client has them
+            local function camera(x, y, z)
+                local dx, dy, dz = x - cam.x, y - cam.y, z - cam.z
+                local fx, fz = math.cos(pitch), math.sin(pitch)
+                local depth = dx * fx + dz * fz
+                return -dy / depth / wide, (-dx * fz + dz * fx) / depth / high, depth, 0
+            end
+            local function truth(x, y, z)   -- where the game draws the point, in UIParent's units
+                local dx, dy, dz = x - cam.x, y - cam.y, z - cam.z
+                local fx, fz = math.cos(pitch), math.sin(pitch)
+                local depth = dx * fx + dz * fz
+                return (-dy / depth / trueWide + 1) * 1600, ((-dx * fz + dz * fx) / depth / trueHigh + 1) * 450
+            end
+            EbonholdWorldToScreen = camera; px, py, pz = 0, 0, 0
+            local fx, fy = ns.Arrow.Measure(); near(fx * 1000, 1000 / trueWide, "sideways"); near(fy * 1000, 1000 / aspect / trueHigh, "up and down")
+            assert(fx > 0.5 and fx < 0.6, "about 1.8 times too far out, as in the screenshots: " .. fx)
+            local place = { wx = 40, wy = 9, wz = 3 }
+            Tick(4); local sx, sy = ns.Arrow.OnScreen(place); local tx, ty = truth(40, 9, 4.5)
+            near(sx, tx, "sideways is put right"); near(sy, ty, "the height is put right")
+            pitch = -1.1; Tick(4); sx, sy = ns.Arrow.OnScreen(place); tx, ty = truth(40, 9, 4.5); near(sx, tx, "whatever the tilt"); near(sy, ty)
+            -- another field of view, and a projection that is right needs nothing
+            CVARS = CVARS or {}; local keepGet = GetCVar
+            GetCVar = function(name) if name == "cameraFov" then return "120" end; return keepGet and keepGet(name) end
+            local _, th120 = ns.Arrow.TrueView(); near(th120 * 1000, math.tan(0.3 * math.pi * 0.6) * 1000, "camera FoV 120")
+            wide, high = th120 * aspect, th120; fx, fy = ns.Arrow.Measure(); near(fx * 1000, 1000, "a true projection"); near(fy * 1000, 1000)
+            GetCVar = keepGet; wide, high = 1, 1 / aspect; pitch = -0.3
+            -- a place told without its height is level with the character
+            pz = 20; Tick(4); local _, flat = ns.Arrow.OnScreen({ wx = 40, wy = 9 }); local _, level = truth(40, 9, 21.5); near(flat, level, "no height: the character's"); pz = 0
+            -- nonsense from the client is not used, and the player can set or switch off the factors
+            EbonholdWorldToScreen = function(x, y, z) return x / 100, (y + z * z) / 100, 3 end; eq((ns.Arrow.Measure()), 1, "numbers that are no camera")
+            EbonholdWorldToScreen = camera
+            SlashCmdList.EBONKIT("arrow check"); SlashCmdList.EBONKIT("arrow scale 0.5 0.8"); eq(db.arrowScale[1], 0.5); eq(db.arrowScale[2], 0.8)
+            local rx, ry = camera(40, 9, 4.5)
+            sx, sy = ns.Arrow.OnScreen(place); near(sx, (rx * 0.5 + 1) * 1600, "the player's factors"); near(sy, (ry * 0.8 + 1) * 450)
+            SlashCmdList.EBONKIT("arrow scale 0.6"); eq(db.arrowScale[2], 0.6)
+            SlashCmdList.EBONKIT("arrow scale off"); eq(db.arrowScale, false); sx, sy = ns.Arrow.OnScreen(place); near(sx, (rx + 1) * 1600, "off"); near(sy, (ry + 1) * 450)
+            SlashCmdList.EBONKIT("arrow scale auto"); eq(db.arrowScale, nil); SlashCmdList.EBONKIT("arrow scale banana")
+            UIParent:SetSize(1000, 800)
+        end
         EbonholdWorldToScreen = nil
         db.known = {}; Tick(0.6); assert(not arrow:IsShown() and not marker:IsShown(), "still shown with nothing left")
         EbonholdGetPlayerPosition = keepPos

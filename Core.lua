@@ -220,6 +220,8 @@ SlashCmdList["EBONKIT"] = function(msg)
     elseif msg == "ashes" or msg == "ash" then
         if ns.ToggleAshes then ns.ToggleAshes() end
         return
+    elseif msg == "finder clear" then
+        ns.Print("forgot " .. ns.Frostveil.ClearFinder() .. " place(s) that came from Frostveil Finder.")
     elseif msg == "finder" then
         ns.db.frostveil.finder = not ns.db.frostveil.finder
         ns.Apply()
@@ -230,6 +232,10 @@ SlashCmdList["EBONKIT"] = function(msg)
     elseif msg == "arrow" then
         ns.db.frostveil.arrow = not ns.db.frostveil.arrow
         ns.Print("the arrow to the nearest Frostveil Gift is " .. (ns.db.frostveil.arrow and "on: it shows when a gift you have not taken is known on this continent." or "off."))
+    elseif msg == "arrow check" then
+        if ns.ArrowCheck then ns.ArrowCheck() end
+    elseif msg:find("^arrow scale") then
+        if ns.ArrowScale then ns.ArrowScale(strtrim(msg:sub(12))) end
     elseif msg == "arrow reset" then
         if ns.ArrowReset then ns.ArrowReset() end
     elseif msg == "minimap" then
@@ -238,7 +244,7 @@ SlashCmdList["EBONKIT"] = function(msg)
         ns.db.offering.enabled = not ns.db.offering.enabled
     elseif msg == "help" then
         ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | frostveil - Frostveil Gifts and Presents, taken and not | share <name> - send your gift places to a player | offering - show or hide the offering advisor")
-        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | finder - listen to the addon Frostveil Finder on or off | updates - the notice of a newer Ebonkit on or off | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
+        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told) | updates - the notice of a newer Ebonkit on or off | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
         return
     else
         if ns.OpenOptions then ns.OpenOptions() end

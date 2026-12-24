@@ -154,9 +154,20 @@ local function Junk(place)
     return place.x ~= nil and place.y ~= nil and place.x < 1.5 and place.y < 1.5
 end
 
+-- Places the player discarded: not taken again when somebody tells of them.
+local IGNORED_LIMIT = 1000
+local function Ignored(place, yards, map)
+    local list = DB().ignored
+    if type(list) ~= "table" then return false end
+    for _, other in ipairs(list) do
+        if M.Same(other, place, yards, map) then return true end
+    end
+    return false
+end
+
 local function Learn(place, from)
     local db = DB()
-    if Junk(place) then return false end
+    if Junk(place) or Ignored(place) then return false end
     if IndexOf(db.gifts, place) or IndexOf(db.known, place) then return false end
     if #db.known >= KNOWN_LIMIT then return false end
     place.from, place.t = from, time()
@@ -191,7 +202,7 @@ end
 -- code: one box of the heap, from an addon that tells of each box by itself; the count is then
 -- the number of different boxes heard of.
 local function LearnSpot(place, count, from, code)
-    if Junk(place) then return false end
+    if Junk(place) or Ignored(place, SPOT_YARDS, SPOT_MAP) then return false end
     count = min(max(floor(tonumber(count) or 1), 1), 9999)
     local spot = FindSpot(place)
     if spot and code then
@@ -236,6 +247,47 @@ function M.MarkTaken(place)
             return true
         end
     end
+end
+
+-- Discards a place others told of, and keeps it from coming back. A present spot the player
+-- opened boxes at keeps their own count and only loses what others told.
+function M.Forget(place)
+    local db = DB()
+    local found = false
+    for i, known in ipairs(db.known) do
+        if known == place then
+            table.remove(db.known, i)
+            found = true
+            break
+        end
+    end
+    if not found then
+        for key, spot in pairs(db.presents) do
+            if spot == place then
+                if (tonumber(spot.n) or 0) == 0 then
+                    if type(key) == "number" then table.remove(db.presents, key) else db.presents[key] = nil end
+                else
+                    spot.k, spot.from = nil, nil
+                end
+                found = true
+                break
+            end
+        end
+    end
+    if not found then return false end
+    if type(db.ignored) ~= "table" then db.ignored = {} end
+    if #db.ignored >= IGNORED_LIMIT then table.remove(db.ignored, 1) end
+    table.insert(db.ignored, { z = place.z, s = place.s, m = place.m, x = place.x, y = place.y, wx = place.wx, wy = place.wy, wz = place.wz })
+    if Refresh then Refresh() end
+    return true
+end
+
+-- /ebonkit frostveil unignore: discarded places may be told again. Returns how many there were.
+function M.Unignore()
+    local db = DB()
+    local n = type(db.ignored) == "table" and #db.ignored or 0
+    db.ignored = {}
+    return n
 end
 
 function M.UnmarkTaken(gift)
@@ -1230,33 +1282,14 @@ local function RowClick(self, button)
         GameTooltip:Hide()
         Refresh()
     elseif e.spot then
-        -- forget what others told: a spot never opened here goes, another keeps the player's own count
-        local presents = DB().presents
-        if (tonumber(e.spot.n) or 0) == 0 then
-            for key, spot in pairs(presents) do
-                if spot == e.spot then
-                    if type(key) == "number" then table.remove(presents, key) else presents[key] = nil end
-                    break
-                end
-            end
-        else
-            e.spot.k, e.spot.from = nil, nil
-        end
         GameTooltip:Hide()
-        Refresh()
+        M.Forget(e.spot)
     elseif e.open and button ~= "RightButton" then
         GameTooltip:Hide()
         M.MarkTaken(e.open)
     elseif e.open and button == "RightButton" then
-        local known = DB().known
-        for i, k in ipairs(known) do
-            if k == e.open then
-                table.remove(known, i)
-                break
-            end
-        end
         GameTooltip:Hide()
-        Refresh()
+        M.Forget(e.open)
     end
 end
 

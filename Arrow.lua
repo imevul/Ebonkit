@@ -1,9 +1,9 @@
 -- Ebonkit: an arrow to the nearest Frostveil Gift you have not taken.
 --
 -- The gifts not taken are the places other players told of (see Frostveil.lua). The arrow floats
--- on its own and points at the gift as the camera sees it: the client's own function gives where a
--- point of the world is on the screen (EbonholdWorldToScreen, ebonhold.dll), and the arrow points
--- from where it sits to there. A gift in view also gets a marker on the spot. Without that
+-- on its own and shows the way as the camera sees it: up is straight ahead of the camera, left is
+-- to its left. Which way the camera looks is read off the client's own function that gives where
+-- a point of the world is on the screen (EbonholdWorldToScreen, ebonhold.dll). A gift in view also gets a marker on the spot. Without that
 -- function the arrow turns with the character instead; without the client's position function
 -- there is no arrow. Everything here is local: nothing is sent.
 
@@ -173,6 +173,27 @@ function M.Measure()
     if fx < 0.2 or fx > 5 or fy < 0.2 or fy > 5 then measured.why = "the factors are out of range"; return 1, 1 end
     measured.ok = true
     return fx, fy
+end
+
+-- The way the camera looks, as an angle in the world like the character's facing (0 north,
+-- growing to the west), or nil. Read off the projection: depth grows fastest the way the camera
+-- looks. A camera looking straight down or up has no such way along the ground; the top of
+-- the screen is then what lies ahead.
+function M.CameraHeading()
+    local px, py, pz = Position()
+    if not px or type(EbonholdWorldToScreen) ~= "function" then return nil end
+    local _, b0, d0 = Project(px, py, pz)
+    local _, b1, d1 = Project(px + STEP, py, pz)
+    local _, b2, d2 = Project(px, py + STEP, pz)
+    if not (d0 and d1 and d2) then return nil end
+    local fx, fy = (d1 - d0) / STEP, (d2 - d0) / STEP
+    if fx * fx + fy * fy < 0.01 then
+        local _, _, d3 = Project(px, py, pz + STEP)
+        local sign = (d3 and d3 > d0) and -1 or 1   -- looking up: what lies ahead is at the bottom
+        fx, fy = (b1 - b0) * sign, (b2 - b0) * sign
+        if fx * fx + fy * fy < 0.000001 then return nil end
+    end
+    return atan2(fy, fx)
 end
 
 -- The factors in use: the player's own, else the measured ones, looked at again now and then.
@@ -346,11 +367,11 @@ local function OnUpdate(self, elapsed)
     end
     if not frame.arrow:IsShown() then return end
     local turn
-    if sx then
-        -- from where the arrow sits to where the gift is on the screen
-        local ax, ay = frame:GetCenter()
-        local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
-        turn = atan2(sy - (ay or 0) * scale, sx - (ax or 0) * scale) - pi / 2   -- the picture points up
+    local heading = sx and M.CameraHeading()
+    if heading then
+        -- as seen from the camera: up is straight ahead of it, left is to its left
+        local x, y = Position()
+        turn = M.Turn(x, y, heading, target.wx, target.wy)
         if inView then frame.arrow:SetVertexColor(0.2, 1, 0.2) else frame.arrow:SetVertexColor(1, 0.75, 0.1) end
     else
         -- no camera to ask: by the way the character faces
@@ -372,7 +393,7 @@ local function OnEnter(self)
         if target.x and target.y then GameTooltip:AddLine(string.format("Map: %.1f, %.1f", target.x, target.y), 0.8, 0.8, 0.8) end
         GameTooltip:AddLine("Told by " .. (target.from or "?") .. ". It is where they stood when they opened it.", 0.6, 0.6, 0.6, true)
     end
-    GameTooltip:AddLine("It points to where the gift is on your screen. Green: the gift is in view, and marked.", 0.6, 0.6, 0.6, true)
+    GameTooltip:AddLine("It shows the way as the camera sees it: up is straight ahead of the camera. Green: the place is in view, and marked.", 0.6, 0.6, 0.6, true)
     GameTooltip:AddLine("Drag to move. Right-click: pass over this one until you log in again. Shift-right-click: mark it as taken.", 0.5, 0.5, 0.5, true)
     GameTooltip:Show()
 end

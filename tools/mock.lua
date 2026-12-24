@@ -220,6 +220,7 @@ function InCombatLockdown() return false end
 function UnitAffectingCombat() return false end
 function UnitIsDeadOrGhost() return false end
 function IsShiftKeyDown() return SHIFT or false end
+function IsControlKeyDown() return CTRL or false end
 function GetBindingKey() return nil end
 function GetCoinTextureString(c) return c .. "c" end
 function GetMoney() return 1000000 end
@@ -999,18 +1000,37 @@ do
         arrow:Fire("OnDragStart"); arrow:Fire("OnDragStop"); assert(db.arrowPos, "position not saved")
         SlashCmdList.EBONKIT("arrow reset"); eq(db.arrowPos, nil); ZONE = "Elwynn Forest"; Tick(0.6); eq(arrow.name:GetText(), "Sentinel Hill", "the reset brings back the ones passed over")
         SlashCmdList.EBONKIT("arrow"); Tick(0.6); assert(not arrow:IsShown(), "shown while off"); SlashCmdList.EBONKIT("arrow"); Tick(0.6); assert(arrow:IsShown())
-        -- with the client's projection the arrow points at the gift on the screen, from where it sits
+        -- with the client's projection a gift in view gets a marker; a projection that is no camera turns the arrow by the character's facing
         local marker = assert(EbonkitGiftMarker, "no marker"); assert(not marker:IsShown(), "a marker without a projection")
         UIParent:SetSize(1000, 800); arrow.cx, arrow.cy = 500, 400
         local nx, ny, depth = 0, 0.5, 10
         EbonholdWorldToScreen = function() return nx, ny, depth, 99 end
-        Tick(0.1); near(arrow.turn * 100, 0, "straight above the arrow"); assert(marker:IsShown(), "no marker on a gift in view")
-        nx, ny = 0.8, 0; Tick(0.1); near(arrow.turn * 100, -157, "to the right of the arrow")
-        nx, ny = -0.8, 0; Tick(0.1); near(arrow.turn * 100, 157, "to the left")
-        arrow.cx, arrow.cy = 900, 700; nx, ny = 0.8, 0.9; Tick(0.1); near(arrow.turn * 100, 0, "from where the arrow sits, not from the middle of the screen")
-        arrow.cx, arrow.cy = 500, 400; nx, ny = 1.6, 0; Tick(0.1); near(arrow.turn * 100, -157, "off screen to the right"); assert(not marker:IsShown(), "a marker off screen")
-        nx, ny, depth = 0.5, 0, -10; Tick(0.1); near(arrow.turn * 100, 157, "behind the camera: mirrored back"); assert(not marker:IsShown())
+        Tick(0.1); eq(ns.Arrow.CameraHeading(), nil, "no camera in these numbers"); near(arrow.turn * 100, 157); assert(marker:IsShown(), "no marker on a gift in view")
+        nx, ny = 1.6, 0; Tick(0.1); assert(not marker:IsShown(), "a marker off screen")
+        nx, ny, depth = 0.5, 0, -10; Tick(0.1); assert(not marker:IsShown(), "behind the camera")
         nx, ny, depth = 0, 0, 10; Tick(0.1); assert(marker:IsShown()); eq(marker.text:GetText(), "274 m")
+        -- the arrow shows the way as the camera sees it: up is straight ahead of the camera, wherever the arrow sits
+        do
+            local yaw, pitch = 0, -0.3
+            local function camera(x, y, z)
+                local dx, dy, dz = x - px + 20 * math.cos(yaw), y - py + 20 * math.sin(yaw), z - pz - 8
+                local cp, sp, cy, sy = math.cos(pitch), math.sin(pitch), math.cos(yaw), math.sin(yaw)
+                local d = dx * cy * cp + dy * sy * cp + dz * sp
+                return (dx * sy - dy * cy) / d, (-dx * cy * sp - dy * sy * sp + dz * cp) / d * 1.5, d, 0
+            end
+            EbonholdWorldToScreen = camera
+            local target = ns.Arrow.Nearest()
+            local bearing = math.atan2(target.wy - py, target.wx - px)   -- the way to it in the world, from north
+            near(ns.Arrow.CameraHeading() * 100, 0, "looking north")
+            yaw = bearing; Tick(0.1); near(arrow.turn * 100, 0, "the camera looks at it: straight up")
+            arrow.cx, arrow.cy = 900, 700; Tick(0.1); near(arrow.turn * 100, 0, "wherever the arrow sits"); arrow.cx, arrow.cy = 500, 400
+            yaw = bearing - 0.1; Tick(0.1); near(arrow.turn * 100, 10, "almost: a little to the left")
+            yaw = bearing + math.pi / 2; Tick(0.1); near(arrow.turn * 100, -157, "it is to the right of the camera")
+            yaw = bearing + math.pi; Tick(0.1); near(math.abs(arrow.turn) * 100, 314, "behind the camera: down")
+            pitch = -1.2; yaw = bearing - 0.1; Tick(0.1); near(arrow.turn * 100, 10, "the tilt of the camera changes nothing")
+            pitch = -math.pi / 2; Tick(0.1); near(arrow.turn * 100, 10, "looking straight down: the top of the screen is ahead")
+            pitch = math.pi / 2; Tick(0.1); near(arrow.turn * 100, 10, "looking straight up")
+        end
         EbonholdWorldToScreen = function() return nil end; Tick(0.1); near(arrow.turn * 100, 157, "no camera: by the character's facing"); assert(not marker:IsShown())
         -- where on the screen: a projection that takes the view to be 90 degrees wide whatever the screen
         do
@@ -1112,6 +1132,18 @@ do
         SHIFT = true; first:Fire("OnClick", "LeftButton"); SHIFT = false; eq(#db.known, 5, "shift-click marks as taken"); eq(#shownPins(), 5, "the other of the two is left")
         Tick(0.6); eq(ns.Arrow.Chosen(), nil, "taken: the arrow lets go")
         MAPZOOM = "Elwynn Forest"; eq(ns.Pins.Draw(), 1, "another map"); MAPZOOM = "Westfall"
+        -- ctrl-click discards what is under the pin, for good
+        do
+            table.insert(db.known, { z = "Westfall", s = "Gold Coast Quarry", m = 40, x = 10, y = 80, wx = -11000, wy = 2600, wz = 30, from = "A" })
+            table.insert(db.known, { z = "Westfall", s = "Gold Coast Quarry", m = 40, x = 10.5, y = 80.5, wx = -11030, wy = 2620, wz = 30, from = "B" })
+            eq(ns.Pins.Draw(), 6); local pin; for _, f in ipairs(shownPins()) do if f.group.place.s == "Gold Coast Quarry" then pin = f end end
+            eq(pin.group.count, 2); local before = #(db.ignored or {}); pin:Fire("OnEnter"); CTRL = true; pin:Fire("OnClick", "LeftButton"); CTRL = false
+            eq(#db.known, 5, "both gone"); eq(#shownPins(), 5); eq(#db.ignored, before + 2)
+            local lines = #chat; channel("EKF1:F^40~10~80~-11000~2600~30~Westfall~Gold Coast Quarry", "A"); eq(#db.known, 5, "told again, not taken"); eq(#chat, lines)
+            SlashCmdList.EBONKIT("frostveil unignore"); eq(#db.ignored, 0); toast:Hide()
+            channel("EKF1:F^40~10~80~-11000~2600~30~Westfall~Gold Coast Quarry", "A"); eq(#db.known, 6, "taken again after unignore")
+            eq(ns.Frostveil.Forget(db.known[6]), true); eq(#db.known, 5); eq(ns.Frostveil.Forget({}), false); db.ignored = {}; toast:Hide()
+        end
         -- a present heap done is no pin
         for _, spot in pairs(db.presents) do spot.marked = true end; eq(ns.Pins.Draw(), 4); for _, spot in pairs(db.presents) do spot.marked = nil end
         -- with Frostveil Finder running its pins are hidden while ours are on

@@ -214,6 +214,9 @@ SlashCmdList["EBONKIT"] = function(msg)
     elseif msg == "score" then
         if ns.ScoreReport then ns.ScoreReport() end
         return
+    elseif msg == "frostveil unignore" then
+        ns.Print(ns.Frostveil.Unignore() .. " discarded Frostveil place(s) may be told to you again.")
+        return
     elseif msg == "frostveil status" then
         if ns.FrostveilStatus then ns.FrostveilStatus() end
         return
@@ -262,7 +265,7 @@ SlashCmdList["EBONKIT"] = function(msg)
         ns.db.offering.enabled = not ns.db.offering.enabled
     elseif msg == "help" then
         ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | frostveil - Frostveil Gifts and Presents, taken and not | share <name> - send your gift places to a player | offering - show or hide the offering advisor")
-        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told) | updates - the notice of a newer Ebonkit on or off | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | pins - Frostveil pins on the world map | toast - the notice of a find in your zone (toast sound, toast test, toast reset) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
+        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told) | updates - the notice of a newer Ebonkit on or off | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | pins - Frostveil pins on the world map | frostveil unignore - let discarded places be told again | toast - the notice of a find in your zone (toast sound, toast test, toast reset) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
         return
     else
         if ns.OpenOptions then ns.OpenOptions() end

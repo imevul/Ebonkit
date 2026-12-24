@@ -2,7 +2,7 @@
 --
 -- A pin is a place from the tracker's list (Frostveil.lua): where somebody stood when they
 -- opened the box, so the box is about there. Pins close together become one. A click sends the
--- arrow there (Arrow.lua), a shift-click marks the place as taken. Places told by the addon
+-- arrow there (Arrow.lua), a shift-click marks the place as taken, a ctrl-click discards it. Places told by the addon
 -- Frostveil Finder are drawn fainter: they are less sure.
 --
 -- With Frostveil Finder running both addons would pin the same boxes. While Ebonkit's pins are
@@ -39,6 +39,7 @@ function M.Collect(map)
             local g = groups[i]
             if g.kind == kind and abs(g.x - place.x) < MERGE and abs(g.y - place.y) < MERGE * 1.5 then
                 g.count = g.count + 1
+                g.places[g.count] = place
                 if not place.finder then g.place, g.finder = place, nil end   -- the surer one speaks for the pin
                 return
             end
@@ -47,6 +48,7 @@ function M.Collect(map)
         local g = groups[count] or {}
         groups[count] = g
         g.place, g.kind, g.x, g.y, g.count, g.finder = place, kind, place.x, place.y, 1, place.finder
+        g.places = { place }
     end
     if not (db and map) then return 0 end
     for _, place in ipairs(db.known) do Add(place, "gift") end
@@ -75,12 +77,18 @@ local function OnEnter(self)
         tip:AddLine("Told by " .. (place.from or "?") .. ". It is where they stood.", 0.7, 0.7, 0.7)
     end
     tip:AddLine("Click: the arrow points here. Shift-click: mark as taken.", 0.5, 0.84, 1)
+    tip:AddLine("Ctrl-click: discard it. It is not taken again when somebody tells of it.", 0.5, 0.84, 1)
     tip:Show()
 end
 
 local function OnClick(self)
     local place = self.group.place
-    if IsShiftKeyDown and IsShiftKeyDown() then
+    if IsControlKeyDown and IsControlKeyDown() then
+        -- discard: everything under this pin goes and is not taken again
+        for _, each in ipairs(self.group.places) do ns.Frostveil.Forget(each) end
+        (WorldMapTooltip or GameTooltip):Hide()
+        M.Draw()
+    elseif IsShiftKeyDown and IsShiftKeyDown() then
         ns.Frostveil.MarkTaken(place)
         M.Draw()
     elseif ns.Arrow then

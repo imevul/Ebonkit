@@ -364,7 +364,7 @@ end)
 Check("Pins on the world map", COL[1], -490,
     function() return ns.db.frostveil.pins end,
     function(v) ns.db.frostveil.pins = v end,
-    "A pin on the world map for every gift and every heap of presents you have not opened. Click a pin and the arrow points there; shift-click marks it as taken. With the addon Frostveil Finder running, its map pins are hidden while this is ticked, so nothing is pinned twice.")
+    "A pin on the world map for every gift and every heap of presents you have not opened. Click a pin and the arrow points there; shift-click marks it as taken; ctrl-click discards it for good. With the addon Frostveil Finder running, its map pins are hidden while this is ticked, so nothing is pinned twice.")
 Check("Notice of a find nearby", COL[2], -490,
     function() return ns.db.frostveil.toast end,
     function(v) ns.db.frostveil.toast = v end,

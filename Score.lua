@@ -286,10 +286,11 @@ end
 -- An estimate. What it assumes, none of which the server confirms:
 --   * A Torment is as hard as the square root of (monster health x monster damage), read from the
 --     server's own dungeon figures: Torment I 1.8 times Normal, X about 40, XXX about 650.
---   * Gear is measured against the gear of a level 80 character about to start raiding, whatever
---     the character's level: Torments are level 80 content. It counts with its 6th power, which
---     puts Torment I at about a tenth over that gear (the first raid pieces) and makes each of
---     the server's later gear steps carry a character about one step further.
+--   * Gear is measured against the gear a level 80 character needs to start raiding (item level
+--     213), whatever the character's level: Torments are level 80 content. It counts with its
+--     6th power, so a tenth more gear is worth about one more Torment at the low end.
+--   * A character with exactly that gear and a typical build stands at the door of Torment I:
+--     killing one raid boss is what opens it.
 --   * The build is measured against a typical one: as many picks as the character has levels, each
 --     the best of three echoes its class can be offered (Resonance works that out per class and
 --     specialization, which keeps classes comparable). It counts with its 3rd power.
@@ -328,11 +329,11 @@ local function Difficulty(torment)
     return sqrt(hp * damage)
 end
 
--- Gear score of a level 80 character about to start raiding (item level 200 to 213 in every slot,
--- with the affixes and gems such gear carries), before weapon damage and armor. Measured on one
--- character: a cloth caster at item level 204 scored 4,549, was on Normal and fell short of the
--- raid boss that opens Torment I. The other classes are not measured.
-local GEAR_REFERENCE = 4400
+-- Gear score of item level 213 in every slot (what the server asks before raiding), with the
+-- affixes and gems such gear carries, before weapon damage and armor. Scaled from one character
+-- measured in game: a cloth caster at item level 204 scored 4,549, so 213 is taken as
+-- 4,549 x 213 / 204 = 4,750 (50 of it armor). The other classes are not measured.
+local GEAR_REFERENCE = 4700
 -- What weapon damage and armor add to that, as this module counts them.
 local WEAPON_REFERENCE = 400
 local ARMOR_REFERENCE = {
@@ -360,7 +361,7 @@ end
 
 -- Returns the Torment the scores point to (0 = Normal), how far the character is toward the next
 -- one (0 to 1, nil at the top), and the two shares it comes from: gear and build, each against
--- its reference (1 = raid-entry gear, a typical build).
+-- its reference (1 = raid-entry gear, a typical build; both at 1 is the start of Torment I).
 function M.Torment(gear, build, source, c)
     c = c or Context()
     local gearShare = max(gear, 0) / GearReference(c)
@@ -369,7 +370,7 @@ function M.Torment(gear, build, source, c)
         -- the constant keeps the first levels, where both numbers are tiny, from swinging
         buildShare = (max(build, 0) + 100) / (BuildReference(c, source) + 100)
     end
-    local strength = gearShare ^ GEAR_POWER * buildShare ^ BUILD_POWER
+    local strength = Difficulty(1) * gearShare ^ GEAR_POWER * buildShare ^ BUILD_POWER
 
     local raw, hardest, below, above = 0, 1, 1, nil
     for torment = 1, MAX_TORMENT do
@@ -438,7 +439,7 @@ end
 local function AddSummaryLines(tooltip, s)
     tooltip:AddDoubleLine("Gear score", ns.Number(s.gear), 1, 0.82, 0, 1, 1, 1)
     tooltip:AddDoubleLine("Average item level", tostring(s.itemLevel), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
-    tooltip:AddDoubleLine("Against raid-entry gear (level 80)", Share(s.gearShare), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
+    tooltip:AddDoubleLine("Against raid-entry gear (item level 213)", Share(s.gearShare), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
     tooltip:AddDoubleLine("Build score", ns.Number(s.build), 1, 0.82, 0, 1, 1, 1)
     tooltip:AddDoubleLine("Echoes held", tostring(s.copies), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
     if s.source then

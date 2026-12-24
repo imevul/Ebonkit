@@ -292,7 +292,7 @@ Slider("Torment correction", COL[3], -88, -10, 10, 1,
 ActionButton("Print my scores", COL[1], -118, 150, function()
     if ns.ScoreReport then ns.ScoreReport() end
 end)
-Note("Player score = gear score + build score, both in points of a primary attribute. The build score is the worth of the echoes you hold, scored by Resonance when it is loaded. The Torment is an estimate: your gear against raid-entry gear at level 80, your build against a typical one.", -148)
+Note("Player score = gear score + build score, both in points of a primary attribute. The build score is the worth of the echoes you hold, scored by Resonance when it is loaded. The Torment is an estimate: your gear against raid-entry gear (item level 213), your build against a typical one.", -148)
 
 -- Soul Ash achievements
 Header("Soul Ash achievements", -200)

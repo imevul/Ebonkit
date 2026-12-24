@@ -318,20 +318,23 @@ print(("gear %d (%d%%)  build %d (%d echoes, %s, %d%%)  player %d  torment %d  p
     tostring(s.source), s.buildShare * 100, s.player, s.torment, tostring(s.progress)))
 eq(s.copies, 5, "echo copies"); eq(s.source, WITH_RESONANCE and "resonance" or "rarity", "build source")
 assert(s.build > 0 and s.player == s.gear + s.build)
--- a melee warrior at 80: raid-entry gear is 4400 + 400 (weapon) + 310 (plate) = 5110, a typical build
--- without Resonance 79 picks x 435 points x 0.26 = 8935
+-- a melee warrior at 80: raid-entry gear is 4700 + 400 (weapon) + 310 (plate) = 5410, a typical build
+-- without Resonance 79 picks x 435 points x 0.26 = 8935. Both at 1 is the start of Torment I; a
+-- Torment t then asks for difficulty(t) / difficulty(1) in gear share ^ 6 x build share ^ 3.
 local warrior = { class = "WARRIOR", level = 80, role = "melee", tank = false, unit = 26 }
-local G, B = 5110, 8935
+local G, B = 5410, 8935
 local function est(g, b, c) return (Score.Torment(G * g, B * b, "rarity", c or warrior)) end
-eq(est(1, 1), 0, "raid-entry gear, typical build")
+eq(est(1.001, 1), 1, "raid-entry gear, typical build")
+eq(est(0.99, 1), 0, "just short of raid-entry gear")
+eq(est(1, 0.98), 0, "raid-entry gear, a weaker build")
 eq(est(0, 0), 0, "nothing at all")
-eq(est(1.09, 1), 0, "a little raid gear")
-eq(est(1.14, 1), 1, "Normal raid gear")
-eq(est(1.28, 1), 2, "Torment I-III gear")
-eq(est(1.42, 1), 3, "better Torment I-III gear")
-eq(est(1.53, 1.15), 6, "Torment IV-VII gear, a better build")
-eq(est(1.67, 1.2), 9, "Torment VIII-IX gear, a good build")
-eq(est(1.8, 1.3), 14, "Torment X gear, a very good build")
+eq(est(1.09, 1), 1, "a little raid gear")           -- Torment II asks for 1.78 = 1.101 ^ 6
+eq(est(1.11, 1), 2, "a tenth more gear")
+eq(est(1.2, 1), 2, "short of Torment III")           -- 3.18 = 1.213 ^ 6
+eq(est(1.22, 1), 3, "Torment III")
+eq(est(1.34, 1), 4, "Torment IV")                    -- 5.66 = 1.335 ^ 6
+eq(est(1.53, 1.15), 9, "a third more gear, a better build")
+eq(est(1.67, 1.2), 13, "two thirds more gear, a good build")
 eq(est(10, 10), 30, "top of the ladder")
 local last = -1
 for i = 0, 60 do
@@ -342,7 +345,7 @@ for i = 0, 60 do
     last = t
 end
 -- no echo data: the build does not count, the gear alone decides
-local t0, _, _, buildShare = Score.Torment(G * 1.28, 0, nil, warrior); eq(t0, 2, "gear alone"); eq(buildShare, 1, "build share without data")
+local t0, _, _, buildShare = Score.Torment(G * 1.2, 0, nil, warrior); eq(t0, 2, "gear alone"); eq(buildShare, 1, "build share without data")
 -- a caster's ordinary gear has no weapon damage and little armor: the same gear reads higher
 assert(est(1.2, 1, { class = "MAGE", level = 80, role = "caster", tank = false, unit = 26 }) > est(1.2, 1), "caster reference")
 -- a tank's reference carries four times the armor
@@ -356,11 +359,12 @@ do
     local function Typical(level) local unit = 10 + 0.2 * level; return (level - 1) * (60 + 65 * (30 + 1.5 * level) / unit) * unit / 100 end
     local typical = Typical(70)
     local t, progress, gearShare = Score.Torment(4549, typical * 0.93, "rarity", caster)
-    eq(t, 0, "the measured character"); eq(progress, 0, "its way to Torment I"); assert(math.abs(gearShare - 1.022) < 0.005, "its gear share: " .. gearShare)
-    eq((Score.Torment(4549 * 1.12, typical, "rarity", caster)), 1, "the same with raid gear")
+    eq(t, 0, "the measured character"); assert(math.abs(gearShare - 204 / 213) < 0.002, "its gear share: " .. gearShare)
+    assert(progress > 0.1 and progress < 0.4, "its way to Torment I: " .. progress)
+    eq((Score.Torment(4549 * 213 / 204 + 5, typical * 1.01, "rarity", caster)), 1, "the same at item level 213")
     -- the gear reference does not move with the level
     local low = { class = "PRIEST", level = 20, role = "caster", tank = false, unit = 14 }
-    assert(math.abs(select(3, Score.Torment(4549, 0, "rarity", low)) - 1.022) < 0.005, "gear share at level 20")
+    assert(math.abs(select(3, Score.Torment(4549, 0, "rarity", low)) - 204 / 213) < 0.002, "gear share at level 20")
     eq((Score.Torment(150, Typical(20), "rarity", low)), 0, "leveling greens")
 end
 -- low levels: a character with nothing stays on Normal
@@ -377,10 +381,10 @@ ns.db.score.offset = 40; eq(est(1.42, 1), 30, "correction past the top")
 ns.db.score.offset = 0
 -- the server's own table is used when it is there
 ProjectEbonhold.TormentTierData = {}
-for tier = 1, 31 do ProjectEbonhold.TormentTierData[tier] = { scaling = { dungeon_add_hp_mul = 1000 * tier, dungeon_add_melee_mul = 1000 * tier } } end
-eq(est(1.8, 1.3), 0, "a harder server table lowers the estimate")
+for tier = 1, 31 do ProjectEbonhold.TormentTierData[tier] = { scaling = { dungeon_add_hp_mul = 100 ^ (tier - 1), dungeon_add_melee_mul = 100 ^ (tier - 1) } } end
+eq(est(1.8, 1.3), 1, "a steeper server table lowers the estimate")
 ProjectEbonhold.TormentTierData = { { scaling = {} }, { scaling = { dungeon_add_hp_mul = "x" } } }
-eq(est(1.28, 1), 2, "an unreadable server table falls back on the built-in one")
+eq(est(1.2, 1), 2, "an unreadable server table falls back on the built-in one")
 ProjectEbonhold.TormentTierData = nil
 eq(ns.TormentName(0), "Normal"); eq(ns.TormentName(4), "Torment IV"); eq(ns.TormentName(29), "Torment XXIX"); eq(ns.TormentName(30), "Torment XXX")
 eq(ns.TormentName(40), "Torment XL"); eq(ns.TormentName(94), "Torment XCIV"); eq(ns.TormentName(253), "Torment CCLIII")

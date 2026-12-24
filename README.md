@@ -123,3 +123,7 @@ It only reads what the server already sent to its own interface. It never offers
 ## Testing
 
 `lua5.1 Ebonkit/tools/mock.lua .` from the AddOns folder runs the addon against a strict mock of the 3.3.5 API (add `noresonance` to run it without Resonance). It checks the arithmetic and that nothing errors; it proves nothing about the server.
+
+## License
+
+Copyright 2026 Imevul. Licensed under the [Apache License 2.0](LICENSE).

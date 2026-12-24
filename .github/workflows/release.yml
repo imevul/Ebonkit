@@ -1,0 +1,78 @@
+# Makes a release when the version in Ebonkit.toc has no tag yet: the addon folder as a zip,
+# ready to unpack into Interface/AddOns.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Ebonkit
+          fetch-depth: 0
+
+      - name: Read the version
+        id: version
+        working-directory: Ebonkit
+        run: |
+          version=$(sed -n 's/^## Version:[[:space:]]*\([0-9][0-9.]*\)[[:space:]]*$/\1/p' Ebonkit.toc | head -n 1)
+          if [ -z "$version" ]; then
+            echo "No version in Ebonkit.toc" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "v$version is released already."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test
+        if: steps.version.outputs.new == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+          lua5.1 Ebonkit/tools/mock.lua . noresonance > test.log 2>&1 || { tail -n 40 test.log; exit 1; }
+          tail -n 1 test.log
+
+      - name: Pack
+        if: steps.version.outputs.new == 'true'
+        run: |
+          mkdir -p dist/Ebonkit
+          git -C Ebonkit archive HEAD | tar -x -C dist/Ebonkit
+          rm -rf dist/Ebonkit/tools dist/Ebonkit/.github
+          (cd dist && zip -r -q "Ebonkit-${{ steps.version.outputs.version }}.zip" Ebonkit)
+          unzip -l "dist/Ebonkit-${{ steps.version.outputs.version }}.zip"
+
+      - name: Release
+        if: steps.version.outputs.new == 'true'
+        working-directory: Ebonkit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 2> /dev/null || true)
+          {
+            echo "Unpack the zip into \`Interface/AddOns\` of the game folder, so that \`Interface/AddOns/Ebonkit/Ebonkit.toc\` exists."
+            echo
+            echo "## Changes"
+            if [ -n "$previous" ]; then
+              git log --no-merges --format='- %s' "$previous..HEAD"
+            else
+              git log --no-merges --format='- %s' -n 15
+            fi
+          } > ../notes.md
+          gh release create "v$VERSION" "../dist/Ebonkit-$VERSION.zip" \
+            --target "$GITHUB_SHA" --title "Ebonkit $VERSION" --notes-file ../notes.md

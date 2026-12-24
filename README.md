@@ -2,6 +2,10 @@
 
 Small utilities for Project Ebonhold. Options: `/ebonkit` (or `/ek`), also under Interface > AddOns.
 
+## Install
+
+Download the latest `Ebonkit-x.y.z.zip` from [Releases](https://github.com/imevul/Ebonkit/releases/latest) and unpack it into `Interface/AddOns` of the game folder, so that `Interface/AddOns/Ebonkit/Ebonkit.toc` exists. A release is made by itself whenever a new version is pushed.
+
 ## Auto-repair
 
 - **At merchants**: repairs everything when a merchant that repairs opens (once per visit), with guild funds if you ask for it and they cover the cost.

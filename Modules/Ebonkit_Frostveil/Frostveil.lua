@@ -165,10 +165,53 @@ local function Ignored(place, yards, map)
     return false
 end
 
+-- A place that came through the addon Frostveil Finder (finder = true) is kept, and shown once
+-- two different players told of it: by holds their names. Until then it is in no list, on no
+-- map and nothing the arrow points to. Presents the player opened there show it in any case.
+function M.Hidden(place)
+    if place.finder ~= true or (tonumber(place.n) or 0) > 0 then return false end
+    return type(place.by) ~= "table" or #place.by < 2
+end
+
+local function Vote(place, name)
+    if type(place.by) ~= "table" then place.by = {} end
+    for _, other in ipairs(place.by) do
+        if other == name then return end
+    end
+    if #place.by < 6 then place.by[#place.by + 1] = name end
+end
+
+-- Who told of a place, for a line of text.
+function M.Tellers(place)
+    local by = place.finder and type(place.by) == "table" and place.by or nil
+    if not (by and by[2]) then return place.from or "?" end
+    return by[1] .. " and " .. by[2] .. (by[3] and (" (+" .. (#by - 2) .. ")") or "")
+end
+
+-- A place of the other addon that an Ebonkit now tells of: that one wrote it down as the box
+-- was opened, so the place is as sure as any of Ebonkit's. True when it was hidden until now.
+local function Promote(known, place, from)
+    local was = M.Hidden(known)
+    known.finder, known.by, known.no = nil, nil, nil
+    known.from = from
+    if place.wx or not known.wx then
+        known.s, known.m, known.x, known.y = place.s, place.m or known.m, place.x or known.x, place.y or known.y
+        known.wx, known.wy, known.wz = place.wx, place.wy, place.wz
+    end
+    return was
+end
+
 local function Learn(place, from)
     local db = DB()
     if Junk(place) or Ignored(place) then return false end
-    if IndexOf(db.gifts, place) or IndexOf(db.known, place) then return false end
+    if IndexOf(db.gifts, place) then return false end
+    local index = IndexOf(db.known, place)
+    if index then
+        local known = db.known[index]
+        if not known.finder then return false end
+        known.t = time()
+        return Promote(known, place, from)
+    end
     if #db.known >= KNOWN_LIMIT then return false end
     place.from, place.t = from, time()
     table.insert(db.known, place)
@@ -205,6 +248,8 @@ local function LearnSpot(place, count, from, code)
     if Junk(place) or Ignored(place, SPOT_YARDS, SPOT_MAP) then return false end
     count = min(max(floor(tonumber(count) or 1), 1), 9999)
     local spot = FindSpot(place)
+    local shownNow = false
+    if spot and spot.finder and not place.finder then shownNow = Promote(spot, place, from) end
     if spot and code then
         if type(spot.boxes) ~= "table" then spot.boxes = {} end
         if not spot.boxes[code] and (tonumber(spot.boxCount) or 0) < 200 then
@@ -218,7 +263,7 @@ local function LearnSpot(place, count, from, code)
             spot.k = count
             if not spot.from then spot.from = from end
         end
-        return false
+        return shownNow
     end
     if SpotCount() >= KNOWN_LIMIT then return false end
     place.n, place.k, place.from, place.t, place.r = 0, count, from, time(), {}
@@ -394,13 +439,25 @@ end
 -- chat windows, and open with a tag.
 local CHANNEL = "EbonkitFrostveil"
 local TAG = "EKF1:"
--- the channel and addon message prefix of another addon, Frostveil Finder (see further down)
-local FINDER_CHANNEL = "Frostveil"
+-- the channels and addon message prefix of another addon, Frostveil Finder (see further down):
+-- "Frostveil2" since its version 1.4, "Frostveil" before
+local FINDER_CHANNEL = "Frostveil2"
+local FINDER_OLD = "Frostveil"
 local FINDER_PREFIX = "FV1"
 
-local function FinderChannelId()
-    local id = GetChannelName(FINDER_CHANNEL)
+local function FinderChannelId(name)
+    local id = GetChannelName(name or FINDER_CHANNEL)
     return (type(id) == "number" and id > 0) and id or nil
+end
+
+local function IsFinderChannel(name)
+    name = type(name) == "string" and name:lower()
+    return name == FINDER_CHANNEL:lower() or name == FINDER_OLD:lower()
+end
+
+-- That addon itself, running in this client, and whether it is of the versions that use the new channel.
+local function FinderRuns()
+    return IsAddOnLoaded and IsAddOnLoaded("FrostveilFinder") and true or false
 end
 
 local function ChannelId()
@@ -516,11 +573,23 @@ local function Places()
     return list
 end
 
+-- How many places would go out in a list: what the other addon's players told is not passed
+-- on (nobody here saw it happen), so it does not count as knowing more than somebody else.
+local function Shareable()
+    local count = 0
+    for _, place in ipairs(Places()) do
+        if not place.finder then count = count + 1 end
+    end
+    for _, spot in pairs(DB().presents) do
+        if type(spot) == "table" and (spot.x or spot.wx) and not (spot.finder and (tonumber(spot.n) or 0) == 0) then count = count + 1 end
+    end
+    return count
+end
+
 -- Sends the whole list. Returns the number of places sent.
 -- wait: seconds between its messages, for a list that did not arrive whole the first time.
 local sharedWith, sharedGroupAt = {}, nil   -- who got a list lately: they may ask for it again
 function M.Share(channel, target, wait)
-    -- what the other addon's players told is not passed on: nobody here saw it happen
     local list = {}
     for _, place in ipairs(Places()) do
         if not place.finder then list[#list + 1] = place end
@@ -597,6 +666,15 @@ end
 
 M.NotFound = NotFound
 
+-- Gift places of the other addon that only one player told of so far.
+function M.Waiting()
+    local count = 0
+    for _, place in ipairs(DB().known) do
+        if M.Hidden(place) then count = count + 1 end
+    end
+    return count
+end
+
 -- /ebonkit frostveil status: what the sharing did this session.
 function ns.FrostveilStatus()
     local db = DB()
@@ -607,10 +685,12 @@ function ns.FrostveilStatus()
         for _, key in ipairs(keys) do parts[#parts + 1] = key .. " x" .. t[key] end
         return #parts > 0 and table.concat(parts, ", ") or "nothing"
     end
-    ns.Print("Frostveil sharing - places: " .. #db.gifts .. " taken, " .. #db.known .. " not taken, " .. SpotCount() .. " present spot(s). Channel: "
+    local waiting = M.Waiting()
+    ns.Print("Frostveil sharing - places: " .. #db.gifts .. " taken, " .. (#db.known - waiting) .. " not taken, " .. SpotCount() .. " present spot(s). Channel: "
         .. (db.channel and (ChannelId() and ("joined as " .. ChannelId()) or "on, not joined") or "off")
         .. ". Group sharing: " .. (db.auto and "on" or "off") .. ". Frostveil Finder: "
-        .. (db.finder and (FinderChannelId() and "listening" or "on, channel not joined") or "off") .. ".")
+        .. (db.finder and (FinderChannelId() and "listening" or "on, channel not joined") or "off")
+        .. ", " .. waiting .. " of its gift place(s) kept until a second player tells of them.")
     ns.Print("  sent: " .. List(stats.sent))
     ns.Print("  received: " .. List(stats.got))
     local lists = {}
@@ -668,7 +748,7 @@ local function Told(place, sender, what, count, viaFinder)
     if what == "gift" then
         ns.Print("|cffffd100" .. sender .. "|r found a Frostveil Gift you have not taken: " .. where .. ".")
     elseif viaFinder then
-        ns.Print("|cffffd100" .. sender .. "|r opened a Frostveil Present where you have opened none: " .. where .. ".")
+        ns.Print("|cffffd100" .. sender .. "|r opened Frostveil Presents where you have opened none: " .. where .. ".")
     else
         ns.Print("|cffffd100" .. sender .. "|r opened " .. count .. " Frostveil Present(s) where you have opened none: " .. where .. ".")
     end
@@ -804,7 +884,7 @@ local ready, asked, answering, lastAnswer = false, nil, {}, nil
 local reasked
 
 function M.OnChannel(message, sender, _, _, _, _, _, _, name)
-    if type(name) == "string" and name:lower() == FINDER_CHANNEL:lower() then
+    if IsFinderChannel(name) then
         M.OnFinder(message, sender)
         return
     end
@@ -824,7 +904,7 @@ function M.OnChannel(message, sender, _, _, _, _, _, _, name)
         local theirs = tonumber(text:match("^Q~(%d+)")) or 0
         SeenVersion(text:match("^Q~%d+~([%d%.]+)$"))
         if Unreachable(sender) then return end   -- somebody they can whisper will answer
-        if #Places() + SpotCount() <= theirs or answering[sender] or (lastAnswer and GetTime() - lastAnswer < 30) then return end
+        if Shareable() <= theirs or answering[sender] or (lastAnswer and GetTime() - lastAnswer < 30) then return end
         answering[sender] = true
         ns.After(2 + math.random() * 10, function()
             if not answering[sender] then return end   -- somebody else answered
@@ -847,7 +927,7 @@ function M.OnChannel(message, sender, _, _, _, _, _, _, name)
                     if asked ~= mine or listFrom[sender] or reasked == mine then return end
                     if not (DB().channel and ChannelId()) then return end
                     reasked = mine
-                    Send(TAG .. "Q~" .. (#Places() + SpotCount()) .. "~" .. VERSION, "CHANNEL")
+                    Send(TAG .. "Q~" .. Shareable() .. "~" .. VERSION, "CHANNEL")
                 end)
             end
         elseif who then
@@ -865,22 +945,47 @@ local function Ask()
         return
     end
     asked = GetTime()
-    Send(TAG .. "Q~" .. (#Places() + SpotCount()) .. "~" .. VERSION, "CHANNEL")
+    Send(TAG .. "Q~" .. Shareable() .. "~" .. VERSION, "CHANNEL")
     ns.After(ASK_EVERY, Ask)
 end
 
 -- ── Frostveil Finder ─────────────────────────────────────────────────────────
--- Another addon for the same gifts (github.com/myAgentic/Moophistos-Addons) tells its finds in
--- the chat channel "Frostveil", as plain lines, and to guild and group as addon messages with the
--- prefix "FV1". Ebonkit listens to them (its own reader, written from that addon's description of
--- its lines; it sends nothing in that form):
---   FV1;<zone>;<Gift or Present>;<x>;<y>;<height>              one find
---   FV1 list;<zone>;<part>/<parts>;<type>;<x>;<y>;<height>;... the finds of a zone
---   FV1 more;<zone>;<type>;<x>;<y>;<height>;...                finds a list did not have
+-- Another addon for the same gifts (github.com/myAgentic/Moophistos-Addons, read at its version
+-- 2.0) tells its finds in the chat channel "Frostveil2" as plain lines, and to guild and group as
+-- addon messages with the prefix "FV1". Ebonkit listens to them (its own reader, written from that
+-- addon's description of its lines; it sends nothing in that form):
+--   FV1;<zone>;<Gift or Present>;<x>;<y>;<height>   a box the sender opened that was on no list of theirs
+--   FV1 news;<opened>;<wrong>;<finds>;<sum>         at most one in two minutes, packed: places the sender
+--                                                   opened that others had found, places where the sender
+--                                                   found nothing, and finds passed on with how sure they are
+--   FV1 hi / boss / group                           its greeting, world bosses and groups: not read
+-- Its versions up to 1.3.1 used the channel "Frostveil" and passed whole zones around ("FV1 list",
+-- "FV1 more"). Those say nothing about who opened what and are not read any more.
 -- A zone is named in English and x, y are map coordinates. World coordinates, which the arrow
 -- needs, come from the server interface's table of map borders.
-local FINDER_ITEM = "(%a+);([%d.]+);([%d.]+);(%-?%d*)"
-local FINDER_LIMIT = 80   -- finds taken from one line
+--
+-- One player's word is not enough for these places: that addon also carries what somebody typed
+-- or marked by hand. Each place keeps the names of who told of it (see M.Hidden). A name counts
+-- when that player opened the box (a find, or "opened" in the news) or passes it on as opened by
+-- two players; a place passed on as opened by one is kept without a name.
+local FINDER_FAIR = 60    -- places taken from one player in a minute
+local FINDER_LOUD = 3     -- places of one news line that are announced
+
+-- The zones as that addon numbers them in its packed lines.
+local FINDER_ZONES = {
+    "Alterac Mountains", "Arathi Highlands", "Badlands", "Blasted Lands", "Tirisfal Glades", "Silverpine Forest",
+    "Western Plaguelands", "Eastern Plaguelands", "Hillsbrad Foothills", "The Hinterlands", "Dun Morogh", "Searing Gorge",
+    "Burning Steppes", "Elwynn Forest", "Deadwind Pass", "Duskwood", "Loch Modan", "Redridge Mountains",
+    "Stranglethorn Vale", "Swamp of Sorrows", "Westfall", "Wetlands", "Stormwind City", "Ironforge", "Undercity",
+    "Durotar", "Mulgore", "The Barrens", "Teldrassil", "Darkshore", "Ashenvale", "Thousand Needles",
+    "Stonetalon Mountains", "Desolace", "Feralas", "Dustwallow Marsh", "Tanaris", "Azshara", "Felwood",
+    "Un'Goro Crater", "Moonglade", "Silithus", "Winterspring", "Orgrimmar", "Thunder Bluff", "Darnassus",
+    "Eversong Woods", "Ghostlands", "Azuremyst Isle", "Bloodmyst Isle", "The Exodar", "Silvermoon City",
+    "Isle of Quel'Danas", "Hellfire Peninsula", "Zangarmarsh", "Terokkar Forest", "Nagrand", "Blade's Edge Mountains",
+    "Netherstorm", "Shadowmoon Valley", "Shattrath City", "Borean Tundra", "Dragonblight", "Grizzly Hills",
+    "Howling Fjord", "Icecrown", "Sholazar Basin", "The Storm Peaks", "Zul'Drak", "Crystalsong Forest",
+    "Wintergrasp", "Hrothgar's Landing", "Dalaran",
+}
 
 -- Zone name to { map id, map file }, read once from the client's own map and kept: reading it
 -- turns the world map through every zone, so it waits until the map is closed.
@@ -929,20 +1034,182 @@ local function LocateAll()
     end
 end
 
--- One find of that addon. Returns "gift" or "present" when it is new here, and the place.
-local function FinderTake(zone, word, x, y, height, sender)
+-- Nobody sends that much: past it a player's places are passed over for the rest of the minute.
+local finderFrom = {}
+local function FinderFair(sender)
+    local now = GetTime()
+    local seen = finderFrom[sender]
+    if not seen or now - seen.since > 60 then
+        seen = { since = now, count = 0 }
+        finderFrom[sender] = seen
+    end
+    seen.count = seen.count + 1
+    return seen.count <= FINDER_FAIR
+end
+
+-- true for "Gift", false for "Present", nil for anything else
+local function FinderKind(word)
+    word = tostring(word):lower():gsub("sh+", "s")   -- a drunk character's s comes out as sh
+    if word == "gift" then return true end
+    if word == "present" then return false end
+end
+
+-- The place a report means, or nil when it makes no sense. Whole numbers in the upper left
+-- corner are no finds: that addon's versions up to 1.3.1 made them out of "part 1/2 of a list".
+local function FinderPlace(zone, x, y, height)
     x, y, height = tonumber(x), tonumber(y), tonumber(height)
     zone = strtrim(Clean(zone)):sub(1, 40)
     if zone == "" or not (x and y) or x < 0 or y < 0 or x > 100 or y > 100 then return nil end
-    word = word:lower():gsub("sh+", "s")   -- a drunk character's s comes out as sh
-    local place = { z = zone, s = "", x = floor(x * 10 + 0.5) / 10, y = floor(y * 10 + 0.5) / 10, finder = true }
+    if x % 1 == 0 and y % 1 == 0 and x >= 1 and x <= y and y <= 10 then return nil end
+    local place = { z = zone, s = "", x = x, y = y, finder = true }
     if height and abs(height) < 5000 then place.wz = height end
     if not Locate(place) then place.wz = nil end
-    if word == "gift" then
-        if Learn(place, sender) then return "gift", place end
-    elseif word == "present" then
-        if LearnSpot(place, 1, sender, string.format("%.2f;%.2f", x, y)) then return "present", place end
+    place.x, place.y = floor(x * 10 + 0.5) / 10, floor(y * 10 + 0.5) / 10
+    if Junk(place) then return nil end
+    return place, string.format("%.2f;%.2f", x, y)
+end
+
+-- The place on the list that a report means, when it is one that came from that addon.
+local function FinderKnown(gift, place)
+    local found
+    if gift then
+        local index = IndexOf(DB().known, place)
+        found = index and DB().known[index]
+    else
+        found = FindSpot(place)
     end
+    if found and found.finder then return found end
+end
+
+-- One report. voter: the player whose name counts for it, nil for a place only passed on.
+-- Returns "gift" or "present" and the place when this report makes it show.
+local function FinderTake(zone, gift, x, y, height, sender, voter)
+    local db = DB()
+    if not FinderFair(sender) then return nil end
+    local place, code = FinderPlace(zone, x, y, height)
+    if not place then return nil end
+    if gift then
+        if Ignored(place) or IndexOf(db.gifts, place) then return nil end
+        local index = IndexOf(db.known, place)
+        local known = index and db.known[index]
+        if not known then
+            if #db.known >= KNOWN_LIMIT then return nil end
+            place.from, place.t, place.by = sender, time(), {}
+            if voter then Vote(place, voter) end
+            table.insert(db.known, place)
+            return nil   -- one player so far
+        end
+        if not known.finder then return nil end   -- an Ebonkit told of it: shown already
+        local was = M.Hidden(known)
+        if voter then Vote(known, voter) end
+        if place.wz and known.wx and not known.wz then known.wz = place.wz end
+        if was and not M.Hidden(known) then return "gift", known end
+        return nil
+    end
+    local spot = FindSpot(place)
+    local was = spot and M.Hidden(spot)
+    place.by = {}
+    local new = LearnSpot(place, 1, sender, code)
+    spot = spot or (new and place) or nil
+    if not (spot and spot.finder) then return nil end
+    if voter then Vote(spot, voter) end
+    if was and not M.Hidden(spot) then return "present", spot end
+end
+
+-- Somebody stood there and found nothing. A place two players opened stays. One that waits for
+-- its second player goes when the one who told of it takes it back, or two say so.
+local function FinderDoubt(zone, gift, x, y, sender)
+    local db = DB()
+    if not FinderFair(sender) then return end
+    local place = FinderPlace(zone, x, y)
+    local known = place and FinderKnown(gift, place)
+    if not (known and M.Hidden(known)) then return end
+    if type(known.no) ~= "table" then known.no = {} end
+    local said = false
+    for _, name in ipairs(known.no) do said = said or name == sender end
+    if not said then known.no[#known.no + 1] = sender end
+    local by = type(known.by) == "table" and known.by or {}
+    if #known.no < 2 and not (#by == 1 and by[1] == sender) then return end
+    for i = #db.known, 1, -1 do
+        if db.known[i] == known then table.remove(db.known, i) end
+    end
+    for key, spot in pairs(db.presents) do
+        if spot == known then
+            if type(key) == "number" then table.remove(db.presents, key) else db.presents[key] = nil end
+            break
+        end
+    end
+end
+
+-- Its packed text: letters, digits, + and /, six bits each.
+local DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function Packed(text, from, count)
+    local number = 0
+    for i = from, from + count - 1 do
+        local digit = i <= #text and DIGITS:find(text:sub(i, i), 1, true)
+        if not digit then return nil end
+        number = number * 64 + digit - 1
+    end
+    return number
+end
+
+-- Six characters are a place: zone number (7 bits), gift or present (1), x and y in hundredths
+-- (14 each). Returns the zone's name, true for a gift, x, y.
+local function PackedPlace(text, from)
+    local number = Packed(text, from, 6)
+    if not number then return nil end
+    local y = number % 16384
+    local x = floor(number / 16384) % 16384
+    local zone = FINDER_ZONES[floor(number / 536870912)]
+    if not zone or x > 10000 or y > 10000 then return nil end
+    return zone, floor(number / 268435456) % 2 == 1, x / 100, y / 100
+end
+
+-- The line's last two characters check the rest: the game's language filter may have changed it.
+local function PackedSum(text)
+    local sum = 0
+    for i = 1, #text do sum = (sum * 31 + text:byte(i)) % 99991 end
+    return sum % 4096
+end
+
+-- "FV1 news": returns false when the line is damaged.
+local function FinderNews(rest, sender)
+    -- s and S travel as - and =, because a drunk character's s comes out as sh
+    local text = rest:gsub("[-=]", { ["-"] = "s", ["="] = "S" })
+    local opened, wrong, finds, sum = text:match("^([%w+/]*);([%w+/]*);([%w+/]*);([%w+/][%w+/])")
+    if not sum or Packed(sum, 1, 2) ~= PackedSum(opened .. ";" .. wrong .. ";" .. finds) then return false end
+    local loud = 0
+    for at = 1, #opened - 5, 6 do
+        local zone, gift, x, y = PackedPlace(opened, at)
+        if zone then
+            local what, place = FinderTake(zone, gift, x, y, nil, sender, sender)
+            if what and loud < FINDER_LOUD then
+                loud = loud + 1
+                Told(place, M.Tellers(place), what, 1, true)
+            end
+        end
+    end
+    for at = 1, min(#wrong, 60) - 5, 6 do
+        local zone, gift, x, y = PackedPlace(wrong, at)
+        if zone then FinderDoubt(zone, gift, x, y, sender) end
+    end
+    -- a find passed on is a place and two more characters: the height in steps of four yards
+    -- (10 bits, 0 when not known) and how sure it is (0 one player opened it, 1 and somebody
+    -- found nothing there, 2 wrong, 3 two players opened it)
+    for at = 1, #finds - 7, 8 do
+        local zone, gift, x, y = PackedPlace(finds, at)
+        local more = zone and Packed(finds, at + 6, 2)
+        if more then
+            local state, steps = more % 4, floor(more / 4)
+            local height = steps > 0 and steps * 4 - 1024 or nil
+            if state == 2 then
+                FinderDoubt(zone, gift, x, y, sender)
+            else
+                FinderTake(zone, gift, x, y, height, sender, state == 3 and sender or nil)
+            end
+        end
+    end
+    return true
 end
 
 -- Forgets what came from the other addon: everything, or only the entries that are no finds.
@@ -979,28 +1246,19 @@ function M.ClearFinder(junkOnly)
 end
 
 -- text: a chat line of the channel or an addon message. True when it was one of that addon's lines.
+local FINDER_WORDS = { news = true, hi = true, boss = true, group = true, list = true, more = true }
 function M.OnFinder(text, sender)
     local db = DB()
     if not (db and db.finder) or type(text) ~= "string" or type(sender) ~= "string" then return false end
     local body = text:match("FV1[; ].*$")   -- the server may have put the Torment in front
     if not body then return false end
+    local mine = sender == UnitName("player")
     local word, rest = body:match("^FV1 (%a+);(.*)$")
     if word then
         word = word:lower():gsub("sh+", "s")
-        local zone, items
-        if word == "list" then
-            zone, items = rest:match("^([^;]+);%d+/%d+;(.*)$")
-        elseif word == "more" then
-            zone, items = rest:match("^([^;]+);(.*)$")
-        end
-        Count("got", "Finder " .. word)
-        if zone and sender ~= UnitName("player") then
-            local taken = 0
-            for kind, x, y, height in items:gmatch(FINDER_ITEM) do
-                taken = taken + 1
-                if taken > FINDER_LIMIT then break end
-                FinderTake(zone, kind, x, y, height, sender)
-            end
+        Count("got", "Finder " .. (FINDER_WORDS[word] and word or "other"))
+        if word == "news" and not mine then
+            if not FinderNews(rest, sender) then Count("got", "Finder news damaged") end
             if Refresh then Refresh() end
         end
         return true
@@ -1008,9 +1266,10 @@ function M.OnFinder(text, sender)
     local zone, kind, x, y, height = body:match("^FV1;([^;]+);(%a+);([%d.]+);([%d.]+);(%-?%d*)")
     if not zone then return false end
     Count("got", "Finder find")
-    if sender ~= UnitName("player") then
-        local what, place = FinderTake(zone, kind, x, y, height, sender)
-        if what then Told(place, sender, what, 1, true) end
+    local gift = FinderKind(kind)
+    if gift ~= nil and not mine then
+        local what, place = FinderTake(zone, gift, x, y, height, sender, sender)
+        if what then Told(place, M.Tellers(place), what, 1, true) end
         if Refresh then Refresh() end
     end
     return true
@@ -1028,17 +1287,26 @@ local function EnsureChannel()
     elseif ChannelId() then
         LeaveChannelByName(CHANNEL)
     end
-    -- the other addon's channel: joined to listen, and left only if Ebonkit joined it
+    -- The other addon's channel: joined to listen, and left only if Ebonkit joined it. With
+    -- that addon running in this client the channels are its own business: it joins the new one
+    -- by itself (from its version 1.4 on) and leaves the old one.
     local db = DB()
+    local theirs = FinderRuns()
+    if db.finderJoined == true then
+        -- up to 1.9.0 Ebonkit sat in the old channel, where nobody with a newer Finder is any more
+        db.finderJoined = nil
+        if not theirs and FinderChannelId(FINDER_OLD) then LeaveChannelByName(FINDER_OLD) end
+    end
     if db.finder then
-        if not FinderChannelId() then
+        local version = theirs and GetAddOnMetadata and GetAddOnMetadata("FrostveilFinder", "Version")
+        if not FinderChannelId() and not (version and M.Newer(version, "1.3.99")) then
             JoinChannelByName(FINDER_CHANNEL)
-            db.finderJoined = true
+            db.finderJoined = FINDER_CHANNEL
         end
         LocateAll()
     elseif db.finderJoined then
         db.finderJoined = nil
-        if FinderChannelId() then LeaveChannelByName(FINDER_CHANNEL) end
+        if not theirs and FinderChannelId() then LeaveChannelByName(FINDER_CHANNEL) end
     end
 end
 
@@ -1049,12 +1317,15 @@ end
 local function HideChannel(self, event, ...)
     local name = select(9, ...)
     if type(name) == "string" and name:lower() == CHANNEL:lower() then return true end
-    -- in the other addon's channel only its own lines are hidden: people talk there too.
-    -- With that addon installed it shows them its own way, and they are left alone.
-    if event == "CHAT_MSG_CHANNEL" and type(name) == "string" and name:lower() == FINDER_CHANNEL:lower()
-        and DB() and DB().finder and not FrostveilFinderDB and not IsAddOnLoaded("FrostveilFinder") then
-        local text = ...
-        if type(text) == "string" and text:find("FV1[; ]") then return true end
+    -- In the other addon's channel only its own lines are hidden, and who comes and goes: people
+    -- talk there too. With that addon installed it shows them its own way, and they are left alone.
+    if IsFinderChannel(name) and DB() and DB().finder and not FrostveilFinderDB and not FinderRuns() then
+        if event == "CHAT_MSG_CHANNEL" then
+            local text = ...
+            if type(text) == "string" and text:find("FV1[; ]") then return true end
+        elseif event == "CHAT_MSG_CHANNEL_JOIN" or event == "CHAT_MSG_CHANNEL_LEAVE" then
+            return true
+        end
     end
 end
 
@@ -1138,7 +1409,7 @@ local function Build()
     -- the search box: a place stays when its zone, its subzone or who told of it has the text
     local function Wanted(p)
         if search == "" then return true end
-        local text = ((p.z or "") .. " " .. (p.s or "") .. " " .. (p.from or p.c or "")):lower()
+        local text = ((p.z or "") .. " " .. (p.s or "") .. " " .. (p.finder and M.Tellers(p) or p.from or p.c or "")):lower()
         return text:find(search, 1, true) ~= nil
     end
     local zones, order = {}, {}
@@ -1162,7 +1433,7 @@ local function Build()
     for _, spot in pairs(db.presents) do
         local left = M.SpotLeft(spot)
         local mine = (tonumber(spot.n) or 0) > 0 or spot.marked
-        if Wanted(spot) and (filter == "all" or (filter == "taken" and mine) or (filter == "open" and left > 0)) then
+        if not M.Hidden(spot) and Wanted(spot) and (filter == "all" or (filter == "taken" and mine) or (filter == "open" and left > 0)) then
             local z = Zone(spot.z or UNKNOWN)
             z.spots[#z.spots + 1] = spot
             z.presents = z.presents + (tonumber(spot.n) or 0)
@@ -1171,7 +1442,7 @@ local function Build()
     end
     if filter ~= "taken" then
         for _, k in ipairs(db.known) do
-            if Wanted(k) then
+            if not M.Hidden(k) and Wanted(k) then
                 local z = Zone(k.z or UNKNOWN)
                 z.open[#z.open + 1] = k
             end
@@ -1239,9 +1510,9 @@ local function RowTooltip(self)
         local k = e.open
         GameTooltip:SetText("Frostveil Gift - not taken", 1, 0.6, 0.2)
         PlaceLines(k)
-        GameTooltip:AddLine("Told by " .. (k.from or "?") .. ", " .. When(k.t), 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Told by " .. M.Tellers(k) .. ", " .. When(k.t), 0.6, 0.6, 0.6)
         if k.finder then
-            GameTooltip:AddLine("Through the addon Frostveil Finder: less sure than a place from Ebonkit. Its players also pass on places somebody typed or marked by hand, and Ebonkit cannot tell which.", 1, 0.5, 0.3, true)
+            GameTooltip:AddLine("Through the addon Frostveil Finder, by more than one of its players. The place is worked out from its map coordinates, so it is less exact than one from Ebonkit.", 1, 0.5, 0.3, true)
         else
             GameTooltip:AddLine("It is where they stood when they opened it. Opening it yourself moves it to the taken ones.", 0.5, 0.5, 0.5, true)
         end
@@ -1255,7 +1526,11 @@ local function RowTooltip(self)
         local rewards = RewardText(s.r or {})
         if rewards ~= "" then GameTooltip:AddLine("Out of them: " .. rewards, 0.25, 1, 0.25, true) end
         if s.x and s.y then GameTooltip:AddLine(string.format("Map: %.1f, %.1f", s.x, s.y), 0.6, 0.6, 0.6) end
-        if (tonumber(s.k) or 0) > 0 then GameTooltip:AddLine((s.from or "Somebody") .. " opened " .. s.k .. " here.", 0.8, 0.8, 0.8) end
+        if s.finder and (tonumber(s.k) or 0) > 0 then
+            GameTooltip:AddLine(s.k .. " opened here, told by " .. M.Tellers(s) .. " through the addon Frostveil Finder.", 0.8, 0.8, 0.8, true)
+        elseif (tonumber(s.k) or 0) > 0 then
+            GameTooltip:AddLine((s.from or "Somebody") .. " opened " .. s.k .. " here.", 0.8, 0.8, 0.8)
+        end
         if M.SpotLeft(s) > 0 then
             GameTooltip:AddLine("Click: mark it as done. Right-click: forget what others told of it.", 0.5, 0.5, 0.5, true)
         elseif s.marked then
@@ -1376,7 +1651,7 @@ local function UpdateRows()
                 row.left:SetText(Place(e.open))
                 row.left:SetTextColor(1, 1, 1)
                 if e.open.finder then
-                    row.right:SetText("not taken? - Finder, " .. (e.open.from or "?"))
+                    row.right:SetText("not taken - Finder: " .. M.Tellers(e.open))
                     row.right:SetTextColor(0.85, 0.7, 0.45)
                 else
                     row.right:SetText("not taken - from " .. (e.open.from or "?"))
@@ -1420,9 +1695,9 @@ local function UpdateHeader()
     local found, total = M.Gifts()
     if found then
         frame.gifts:SetText(("Gifts found |cff40ff40%d|r of %d   |cffb0b0b0(%d with a known place)|r   |cffff9933%d known, not taken|r"):format(
-            found, total, #db.gifts, #db.known))
+            found, total, #db.gifts, #db.known - M.Waiting()))
     else
-        frame.gifts:SetText(("Gifts found: not known yet.   |cffff9933%d known, not taken|r"):format(#db.known))
+        frame.gifts:SetText(("Gifts found: not known yet.   |cffff9933%d known, not taken|r"):format(#db.known - M.Waiting()))
     end
     if found and total and total > 0 then
         frame.bar:SetWidth(max(1, (WIDTH - 2 * PAD) * min(1, found / total)))
@@ -1625,6 +1900,13 @@ function M.Init()
     if not EMPTY[db.filter] then db.filter = "all" end
     db.announce, db.chars = nil, nil   -- settings of 1.3.0's first draft
     M.ClearFinder(true)                -- 1.7.0 took the other addon's corner entries
+    -- up to 1.9.0 one player's word was enough for a place of the other addon: that player is its first name
+    for _, place in ipairs(db.known) do
+        if place.finder and type(place.by) ~= "table" then place.by = { place.from } end
+    end
+    for _, spot in pairs(db.presents) do
+        if type(spot) == "table" and spot.finder and type(spot.by) ~= "table" then spot.by = { spot.from } end
+    end
     -- 1.4.0 had the realm-wide channel off unless asked for; it is on by default since 1.4.1
     if not db.channelDefaultOn then
         db.channelDefaultOn = true
@@ -1690,7 +1972,7 @@ ns.Command("share", function(name) ns.FrostveilShare(name:sub(1, 1):upper() .. n
 ns.Command("finder", function()
     ns.db.frostveil.finder = not ns.db.frostveil.finder
     ns.Changed()
-    ns.Print("listening to the finds of Frostveil Finder is " .. (ns.db.frostveil.finder and "on: Ebonkit joins the chat channel \"Frostveil\"." or "off."))
+    ns.Print("listening to the finds of Frostveil Finder is " .. (ns.db.frostveil.finder and "on: Ebonkit joins the chat channel \"Frostveil2\"." or "off."))
 end)
 ns.Command("finder clear", function()
     ns.Print("forgot " .. M.ClearFinder() .. " place(s) that came from Frostveil Finder.")

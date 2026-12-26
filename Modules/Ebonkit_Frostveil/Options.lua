@@ -21,7 +21,7 @@ page:Check("Share with everyone", COL[3], -80,
 page:Check("Listen to Frostveil Finder", COL[1], -110,
     function() return DB().finder end,
     function(v) DB().finder = v end,
-    "Frostveil Finder is another addon for the same gifts. Its players tell their finds in the chat channel \"Frostveil\". With this ticked Ebonkit joins that channel and takes those finds into your list (its coded lines are hidden, what people type there is not). Ebonkit sends nothing there.")
+    "Frostveil Finder is another addon for the same gifts. Its players tell their finds in the chat channel \"Frostveil2\". With this ticked Ebonkit joins that channel and keeps those finds. A place shows in your list, on the map and to the arrow once two different players told of it. Its coded lines are hidden, what people type there is not. Ebonkit sends nothing there.")
 
 page:Header("Finding gifts", -152)
 page:Check("Arrow to the nearest gift", COL[1], -170,

@@ -3,11 +3,13 @@
 -- A pin is a place from the tracker's list (Frostveil.lua): where somebody stood when they
 -- opened the box, so the box is about there. Pins close together become one. A click sends the
 -- arrow there (Arrow.lua), a shift-click marks the place as taken, a ctrl-click discards it. Places told by the addon
--- Frostveil Finder are drawn fainter: they are less sure.
+-- Frostveil Finder are drawn fainter: they are less exact, and get no pin before two players told of them.
 --
 -- With Frostveil Finder running both addons would pin the same boxes. While Ebonkit's pins are
 -- on, that addon's are hidden: its pins are found among the map's children by their picture
--- (a file of that addon) and hidden again whenever they are shown. Nothing of it is changed.
+-- (a file of that addon) and hidden again whenever they are shown with it. The same buttons
+-- carry its world bosses and merchant (from its version 2.0 on), with other pictures: those stay.
+-- Nothing of it is changed.
 
 local ADDON, ns = "Ebonkit", Ebonkit
 
@@ -23,7 +25,7 @@ local EVERY = 0.5      -- seconds between two looks, while the map is open
 
 local parent
 local pins, groups = {}, {}
-local theirs, childCount = {}, 0
+local theirs, others, childCount = {}, {}, 0
 
 local function DB()
     return ns.db and ns.db.frostveil
@@ -51,9 +53,12 @@ function M.Collect(map)
         g.places = { place }
     end
     if not (db and map) then return 0 end
-    for _, place in ipairs(db.known) do Add(place, "gift") end
+    local Hidden = ns.Frostveil.Hidden   -- places of the other addon that wait for a second player
+    for _, place in ipairs(db.known) do
+        if not Hidden(place) then Add(place, "gift") end
+    end
     for _, spot in pairs(db.presents) do
-        if type(spot) == "table" and ns.Frostveil.SpotLeft(spot) > 0 then Add(spot, "present") end
+        if type(spot) == "table" and not Hidden(spot) and ns.Frostveil.SpotLeft(spot) > 0 then Add(spot, "present") end
     end
     return count
 end
@@ -72,7 +77,7 @@ local function OnEnter(self)
     local where = (place.s and place.s ~= "") and place.s or place.z
     tip:AddLine(string.format("%s  %.1f, %.1f", where, place.x, place.y), 1, 1, 1)
     if place.finder then
-        tip:AddLine("Told by " .. (place.from or "?") .. " through Frostveil Finder: less sure.", 0.85, 0.7, 0.45)
+        tip:AddLine("Told by " .. ns.Frostveil.Tellers(place) .. " through Frostveil Finder: less exact.", 0.85, 0.7, 0.45)
     else
         tip:AddLine("Told by " .. (place.from or "?") .. ". It is where they stood.", 0.7, 0.7, 0.7)
     end
@@ -113,6 +118,14 @@ local function Pin(index)
     return pin
 end
 
+-- Whether a button of the map shows a gift or a present of Frostveil Finder right now. Its
+-- buttons are used again for whatever is on the map shown, so the picture is looked at each time.
+local function ShowsTheirs(button)
+    local region = button:GetRegions()
+    local picture = region and region.GetTexture and region:GetTexture()
+    return type(picture) == "string" and picture:lower():find("frostveilfinder", 1, true) ~= nil
+end
+
 -- Frostveil Finder's pins among the map's children: hidden while ours are on.
 local function HideTheirs()
     if not (IsAddOnLoaded and IsAddOnLoaded("FrostveilFinder")) or not parent.GetChildren then return end
@@ -120,22 +133,24 @@ local function HideTheirs()
     if #children ~= childCount then
         childCount = #children
         for _, child in ipairs(children) do
-            if not child.ebonkit and not theirs[child] and child.GetObjectType and child:GetObjectType() == "Button"
-                and not child:GetName() and child.GetRegions then
-                local region = child:GetRegions()
-                local picture = region and region.GetTexture and region:GetTexture()
-                if type(picture) == "string" and picture:lower():find("frostveilfinder", 1, true) then
-                    theirs[child] = true
-                    child:HookScript("OnShow", function(self)
-                        if DB() and DB().pins then self:Hide() end
-                    end)
-                end
+            if not child.ebonkit and not theirs[child] and not others[child] and child.GetObjectType
+                and child:GetObjectType() == "Button" and not child:GetName() and child.GetRegions then
+                others[child] = true   -- a pin of some addon: theirs once it shows one of their pictures
             end
+        end
+    end
+    for child in pairs(others) do
+        if ShowsTheirs(child) then
+            others[child] = nil
+            theirs[child] = true
+            child:HookScript("OnShow", function(self)
+                if DB() and DB().pins and ShowsTheirs(self) then self:Hide() end
+            end)
         end
     end
     if DB().pins then
         for child in pairs(theirs) do
-            if child:IsShown() then child:Hide() end
+            if child:IsShown() and ShowsTheirs(child) then child:Hide() end
         end
     end
 end

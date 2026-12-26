@@ -164,6 +164,10 @@ SHIFT = false
 function IsShiftKeyDown() return SHIFT end
 function EbonholdGetPlayerPosition() return -9000 + MAPPOS[1] * 1000, MAPPOS[2] * 1000, 56.9, 1.2 end
 function GetAddOnMetadata(addon, field)
+    if METADATA and METADATA[addon] then return METADATA[addon][field] end
+    local toc = io.open(ROOT .. "/" .. addon .. "/" .. addon .. ".toc")
+    if not toc then return nil end   -- an addon that is not installed
+    toc:close()
     for line in io.lines(ROOT .. "/" .. addon .. "/" .. addon .. ".toc") do
         local value = line:match("^## " .. field .. ":%s*(.-)%s*$")
         if value then return value end
@@ -1027,53 +1031,123 @@ do
         db.presents, db.filter, db.known = keepPresents, keepFilter, keepKnown; SAID = {}; SENT = {}
         Ebonkit.ToggleFrostveil(); Ebonkit.ToggleFrostveil()
     end
-    -- the other addon, Frostveil Finder: its lines in the channel "Frostveil" and its addon messages
+    -- the other addon, Frostveil Finder: its lines in the channel "Frostveil2" and its addon messages
     do
         local keepPresents, keepKnown, keepGifts = db.presents, db.known, db.gifts
         db.presents, db.known, db.gifts = {}, {}, { { n = 1, t = time(), z = "Elwynn Forest", s = "", m = 31, x = 43.8, y = 65.9, wx = -9465, wy = 17, wz = 64 } }
-        eq(db.finder, true, "listening is on by default"); eq(GetChannelName("Frostveil"), 5, "the other addon's channel is not joined"); assert(db.finderJoined)
-        local function finder(text, sender) Fire("CHAT_MSG_CHANNEL", text, sender, "", "6. Frostveil", "", "", 0, 6, "Frostveil") end
+        eq(db.finder, true, "listening is on by default"); eq(GetChannelName("Frostveil2"), 5, "the other addon's channel is not joined"); eq(db.finderJoined, "Frostveil2")
+        local function finder(text, sender) Fire("CHAT_MSG_CHANNEL", text, sender, "", "6. Frostveil2", "", "", 0, 6, "Frostveil2") end
+        -- that addon's packed lines, written here from its description of them
+        local DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        local function W(number, length)
+            local text = ""
+            for _ = 1, length do
+                local digit = number % 64
+                text = DIGITS:sub(digit + 1, digit + 1) .. text
+                number = (number - digit) / 64
+            end
+            return text
+        end
+        local function P(zone, gift, x, y) return W((zone * 2 + (gift and 1 or 0)) * 2 ^ 28 + math.floor(x * 100 + 0.5) * 2 ^ 14 + math.floor(y * 100 + 0.5), 6) end
+        local function Fd(zone, gift, x, y, height, state) return P(zone, gift, x, y) .. W((height and math.floor((height + 1024) / 4 + 0.5) or 0) * 4 + state, 2) end
+        local function news(opened, wrong, finds)
+            local text = opened .. ";" .. wrong .. ";" .. finds
+            local sum = 0
+            for i = 1, #text do sum = (sum * 31 + text:byte(i)) % 99991 end
+            return "FV1 news;" .. ((text .. ";" .. W(sum % 4096, 2)):gsub("[sS]", { s = "-", S = "=" })) .. ";?"
+        end
+        local ELWYNN, WESTFALL = 14, 21
         local lines, zooms = #chat, MAPZOOMS
-        finder("[Torment III] FV1;Westfall;Gift;57.60;53.60;33", "Moo"); eq(#db.known, 1, "find not taken"); eq(#chat, lines + 1)
-        assert(chat[#chat]:find("Moo", 1, true) and chat[#chat]:find("found a Frostveil Gift you have not taken: Westfall (57.6, 53.6)", 1, true), chat[#chat])
-        local k = db.known[1]; eq(k.z, "Westfall"); eq(k.m, 40); eq(k.x, 57.6); eq(k.wz, 33); eq(k.from, "Moo")
+        -- one player's word: kept, but in no list and nothing the arrow points to
+        finder("[Torment III] FV1;Westfall;Gift;57.60;53.60;33", "Moo"); eq(#db.known, 1, "find not kept"); eq(#chat, lines, "one player's find announced")
+        local k = db.known[1]; eq(k.z, "Westfall"); eq(k.m, 40); eq(k.x, 57.6); eq(k.wz, 33); eq(k.from, "Moo"); eq(#k.by, 1)
         near(k.wy, 1001, "world y from the map borders"); near(k.wx, -10651, "world x from the map borders")
         assert(MAPZOOMS == 5 and type(db.zones) == "table", "zones not read, or read more than once: " .. MAPZOOMS); zooms = MAPZOOMS
-        finder("FV1;Westfall;Gift;57.62;53.58;33", "Other"); finder("FV1;elwynn forest;Gift;43.80;65.90;64", "Other"); eq(#db.known, 1, "the same gift twice, or one taken already"); eq(#chat, lines + 1)
+        assert(F.Hidden(k)); eq(F.Waiting(), 1); assert(not rowsText():find("Westfall", 1, true), "shown on one player's word: " .. rowsText())
+        do local zone = ZONE; ZONE = "Westfall"; eq(ns.Arrow.Nearest(), nil, "the arrow points to a place one player told of"); ZONE = zone end
+        finder("FV1;Westfall;Gift;57.62;53.58;33", "Moo"); eq(#k.by, 1, "the same player counted twice"); eq(#chat, lines)
+        -- a second player: shown and announced
+        finder("FV1;Westfall;Gift;57.62;53.58;33", "Other"); eq(#db.known, 1, "the same gift twice"); eq(#k.by, 2); assert(not F.Hidden(k)); eq(F.Waiting(), 0); eq(#chat, lines + 1)
+        assert(chat[#chat]:find("Moo and Other", 1, true) and chat[#chat]:find("found a Frostveil Gift you have not taken: Westfall (57.6, 53.6)", 1, true), chat[#chat])
+        assert(rowsText():find("[not taken - Finder: Moo and Other]", 1, true), rowsText())
+        finder("FV1;Westfall;Gift;57.61;53.60;33", "Third"); eq(#k.by, 3); eq(#chat, lines + 1, "announced a second time")
+        finder("FV1;elwynn forest;Gift;43.80;65.90;64", "Other"); eq(#db.known, 1, "one taken already")
         eq(MAPZOOMS, zooms, "the zones are read once")
-        -- a zone list, with a present heap of three boxes and a zone the client does not know
-        finder("FV1 list;Elwynn Forest;1/1;Gift;74.00;72.40;40;Present;42.10;65.30;57;Present;42.15;65.32;57;Present;42.30;65.10;;Gift;43.81;65.88;64", "Moo")
-        finder("FV1 more;Some Instance;Gift;10.00;10.00;", "Moo"); finder("FV1 have;1/1;14=3.555", "Moo"); finder("anyone in Tanaris?", "Moo")
-        eq(#chat, lines + 1, "lists are quiet"); eq(#db.known, 3); eq(#db.presents, 1); eq(db.presents[1].k, 3, "three boxes of one heap"); eq(db.presents[1].n, 0)
-        eq(db.known[3].z, "Some Instance"); eq(db.known[3].wx, nil); eq(db.known[3].wz, nil)
-        finder("FV1;Elwynn Forest;Present;42.10;65.30;57", "Again"); eq(db.presents[1].k, 3, "a box counted twice")
+        -- the packed news: "opened" is a second player
+        finder("FV1;Elwynn Forest;Gift;74.00;72.40;40", "Moo"); eq(#db.known, 2); eq(#chat, lines + 1)
+        finder(news(P(ELWYNN, true, 74.00, 72.40), "", ""), "Keryn"); eq(#db.known, 2); eq(#db.known[2].by, 2); eq(#chat, lines + 2, "a confirmation is announced")
+        assert(chat[#chat]:find("Moo and Keryn", 1, true) and chat[#chat]:find("Elwynn Forest (74.0, 72.4)", 1, true), chat[#chat])
+        -- finds passed on: as opened by one player kept without a name, as opened by two with the name of who passes it on
+        finder(news("", "", Fd(WESTFALL, true, 30.00, 30.00, 12, 0) .. Fd(WESTFALL, true, 40.00, 40.00, nil, 3)), "Relay")
+        eq(#db.known, 4); eq(#db.known[3].by, 0); eq(db.known[3].wz, 12); eq(db.known[3].x, 30); eq(#db.known[4].by, 1); eq(db.known[4].wz, nil); eq(F.Waiting(), 2)
+        finder(news("", "", Fd(WESTFALL, true, 40.00, 40.00, nil, 3)), "Relay"); assert(F.Hidden(db.known[4]), "one player passing it on twice")
+        finder(news("", "", Fd(WESTFALL, true, 40.00, 40.00, nil, 3)), "Relay2"); assert(not F.Hidden(db.known[4])); eq(#chat, lines + 2, "what is passed on is quiet")
+        -- "wrong": a place that waits goes at the second doubt, or when its only teller takes it back; one two players told of stays
+        finder(news("", P(WESTFALL, true, 30.00, 30.00), ""), "Doubter"); eq(#db.known, 4, "gone at the first doubt")
+        finder(news("", P(WESTFALL, true, 30.00, 30.00), ""), "Doubter"); eq(#db.known, 4, "one player's doubt counted twice")
+        finder(news("", P(WESTFALL, true, 30.00, 30.00) .. P(WESTFALL, true, 57.60, 53.60), ""), "Doubter2"); eq(#db.known, 3, "two doubts"); eq(db.known[1], k, "a place two players told of was doubted away")
+        finder("FV1;Westfall;Gift;20.00;70.00;", "Sorry"); eq(#db.known, 4); finder(news("", "", Fd(WESTFALL, true, 20.00, 70.00, nil, 2)), "Sorry"); eq(#db.known, 3, "taken back by who told of it")
+        -- a damaged line is not read; its other words and what people type are nothing to take
+        local good = news(P(WESTFALL, true, 80.00, 80.00), "", ""); eq(good:sub(10, 10), "K")
+        finder("FV1 news;L" .. good:sub(11), "Moo"); eq(#db.known, 3, "a damaged line was read")
+        finder(good, "Moo"); eq(#db.known, 4, "a whole line was not read"); table.remove(db.known, 4)
+        finder("FV1 hi;2.0;?", "Moo"); finder("FV1 boss;x", "Moo"); finder("FV1 group;x", "Moo"); finder("FV1 list;Elwynn Forest;1/1;Gift;10.50;72.40;40", "Moo")
+        finder("FV1 more;Some Instance;Gift;10.50;10.00;", "Moo"); finder("FV1 have;1/1;14=3.555", "Moo"); finder("anyone in Tanaris?", "Moo"); eq(#db.known, 3)
+        -- presents: the boxes of one heap are one spot, shown when a second player tells of one
+        finder("FV1;Elwynn Forest;Present;42.10;65.30;57", "Moo"); finder("FV1;Elwynn Forest;Present;42.15;65.32;57", "Moo")
+        eq(#db.presents, 1); eq(db.presents[1].k, 2, "two boxes of one heap"); eq(db.presents[1].n, 0); assert(F.Hidden(db.presents[1])); eq(#chat, lines + 2)
+        assert(not rowsText():find("none opened of", 1, true), rowsText())
+        finder("FV1;Elwynn Forest;Present;42.10;65.30;57", "Again"); eq(db.presents[1].k, 2, "a box counted twice"); assert(not F.Hidden(db.presents[1])); eq(#chat, lines + 3)
+        assert(chat[#chat]:find("Moo and Again", 1, true) and chat[#chat]:find("opened Frostveil Presents where you have opened none: Elwynn Forest", 1, true), chat[#chat])
+        assert(rowsText():find("none opened of 2", 1, true), rowsText())
         finder("FV1;Westfall;Gift;150;53;", "Bad"); finder("FV1;;Gift;50;53;", "Bad"); finder("FV1;Westfall;Rock;50;53;", "Bad"); eq(#db.known, 3, "nonsense taken")
         -- to guild and group it comes as an addon message
-        Fire("CHAT_MSG_ADDON", "FV1", "FV1;Westfall;Gift;30.00;30.00;12", "GUILD", "Guildie"); eq(#db.known, 4); eq(#chat, lines + 2)
-        -- the arrow can use them
-        ZONE = "Westfall"; local place = ns.Arrow.Nearest(); assert(place and place.finder, "the arrow does not see a place of the other addon")
-        -- its coded lines are hidden, what people type is not; with that addon installed nothing is hidden
+        Fire("CHAT_MSG_ADDON", "FV1", "FV1;Westfall;Gift;30.00;30.00;40", "GUILD", "Guildie"); eq(#db.known, 4); eq(#chat, lines + 3); assert(F.Hidden(db.known[4]))
+        -- an Ebonkit tells of a place that waits: it shows at once, as one of Ebonkit's
+        channel("EKF1:F^40~30~30~-10100~1967~40~Westfall~Sentinel Hill", "Scout")
+        eq(#db.known, 4); eq(db.known[4].finder, nil); eq(db.known[4].by, nil); eq(db.known[4].from, "Scout"); eq(db.known[4].s, "Sentinel Hill"); eq(#chat, lines + 4)
+        assert(chat[#chat]:find("Scout", 1, true) and chat[#chat]:find("Sentinel Hill", 1, true), chat[#chat])
+        channel("EKF1:F^40~57.6~53.6~-10651~1001~33~Westfall~Moonbrook", "Scout"); eq(k.finder, nil); eq(#chat, lines + 4, "a place shown already is no news")
+        k.finder, k.by, k.from = true, { "Moo", "Other" }, "Moo"
+        -- nobody is taken at more than their share a minute
+        for i = 1, 70 do finder(("FV1;Westfall;Gift;%d.50;90.00;"):format(i + 10), "Flood") end; eq(#db.known, 4 + 60, "a flood taken whole")
+        for i = #db.known, 5, -1 do table.remove(db.known, i) end
+        -- the arrow can use the ones that show
+        ZONE = "Westfall"; local place = ns.Arrow.Nearest(); assert(place and not F.Hidden(place), "the arrow does not see a place of the other addon")
+        -- its coded lines are hidden, and who comes and goes; what people type is not; with that addon installed nothing is hidden
         local hide = FILTERS.CHAT_MSG_CHANNEL
-        assert(hide(nil, "CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;30.00;30.00;12", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil") == true, "coded line shown")
-        assert(hide(nil, "CHAT_MSG_CHANNEL", "FV1 have;1/1;14=3.555", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil") == true)
-        assert(not hide(nil, "CHAT_MSG_CHANNEL", "anyone in Tanaris?", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil"), "talk hidden")
-        LOADED = { FrostveilFinder = true }; assert(not hide(nil, "CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;30.00;30.00;12", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil")); LOADED = nil
-        -- its places are marked as less sure, are not passed on, and its corner entries are no finds
-        assert(rowsText():find("[not taken? - Finder, Moo]", 1, true), rowsText())
-        finder("FV1;Westfall;Gift;1.00;1.00;", "Junk"); finder("FV1 list;Elwynn Forest;1/1;Gift;1.00;1.00;;Present;1.00;1.00;", "Junk"); eq(#db.known, 4, "a corner entry taken"); eq(#db.presents, 1)
+        assert(hide(nil, "CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;30.00;30.00;12", "Moo", "", "6. Frostveil2", "", "", 0, 6, "Frostveil2") == true, "coded line shown")
+        assert(hide(nil, "CHAT_MSG_CHANNEL", good, "Moo", "", "6. Frostveil2", "", "", 0, 6, "Frostveil2") == true)
+        assert(hide(nil, "CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;30.00;30.00;12", "Moo", "", "6. Frostveil", "", "", 0, 6, "Frostveil") == true, "the old channel")
+        assert(not hide(nil, "CHAT_MSG_CHANNEL", "anyone in Tanaris?", "Moo", "", "6. Frostveil2", "", "", 0, 6, "Frostveil2"), "talk hidden")
+        assert(FILTERS.CHAT_MSG_CHANNEL_JOIN(nil, "CHAT_MSG_CHANNEL_JOIN", "", "Moo", "", "6. Frostveil2", "", "", 0, 6, "Frostveil2") == true, "who joins is shown")
+        assert(not FILTERS.CHAT_MSG_CHANNEL_JOIN(nil, "CHAT_MSG_CHANNEL_JOIN", "", "Moo", "", "6. Trade", "", "", 0, 6, "Trade"), "another channel")
+        LOADED = { FrostveilFinder = true }; assert(not hide(nil, "CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;30.00;30.00;12", "Moo", "", "6. Frostveil2", "", "", 0, 6, "Frostveil2")); LOADED = nil
+        -- its places are not passed on, and its corner entries are no finds
+        finder("FV1;Westfall;Gift;1.00;1.00;", "Junk"); finder("FV1;Westfall;Gift;1.00;2.00;", "Junk"); finder("FV1;Elwynn Forest;Present;1.00;1.00;", "Junk"); eq(#db.known, 4, "a corner entry taken"); eq(#db.presents, 1)
         SENT = {}; F.Share("WHISPER", "Lodmage"); for i = 1, 12 do Tick(0.5) end
-        for _, m in ipairs(SENT) do assert(not m[2]:find("Westfall", 1, true) and not m[2]:find("^P"), "the other addon's places are passed on: " .. m[2]) end
-        eq(SENT[#SENT][2]:match("^E~(%d+)~"), "1")
+        for _, m in ipairs(SENT) do assert(not m[2]:find("57.6", 1, true) and not m[2]:find("72.4", 1, true) and not m[2]:find("^P"), "the other addon's places are passed on: " .. m[2]) end
+        eq(SENT[#SENT][2]:match("^E~(%d+)~"), "2")
         -- corner entries taken by 1.7.0 go at login, the rest on request
         table.insert(db.known, { z = "Tanaris", s = "", x = 1, y = 1, m = 162, finder = true, from = "Old" }); table.insert(db.presents, { z = "Tanaris", s = "", x = 1, y = 1, n = 0, k = 1, finder = true })
         eq(F.ClearFinder(true), 2); eq(#db.known, 4); eq(#db.presents, 1)
-        lines = #chat; SlashCmdList.EBONKIT("finder clear"); eq(#db.known, 0); eq(#db.presents, 0); assert(chat[#chat]:find("forgot 5 place", 1, true), chat[#chat])
-        finder("FV1;Westfall;Gift;57.60;53.60;33", "Moo"); eq(#db.known, 1)
+        lines = #chat; SlashCmdList.EBONKIT("finder clear"); eq(#db.known, 1, "Ebonkit's own went too"); eq(#db.presents, 0); assert(chat[#chat]:find("forgot 4 place", 1, true), chat[#chat])
+        finder("FV1;Westfall;Gift;57.60;53.60;33", "Moo"); eq(#db.known, 2)
         -- off: nothing taken, and the channel Ebonkit joined is left
-        SlashCmdList.EBONKIT("finder"); eq(db.finder, false); eq(GetChannelName("Frostveil"), 0, "channel not left")
-        finder("FV1;Westfall;Gift;80.00;80.00;12", "Moo"); eq(#db.known, 1, "taken while off")
-        SlashCmdList.EBONKIT("frostveil status")
-        SlashCmdList.EBONKIT("finder"); eq(GetChannelName("Frostveil"), 5)
+        SlashCmdList.EBONKIT("finder"); eq(db.finder, false); eq(GetChannelName("Frostveil2"), 0, "channel not left"); eq(db.finderJoined, nil)
+        finder("FV1;Westfall;Gift;80.00;80.00;12", "Moo"); eq(#db.known, 2, "taken while off")
+        SlashCmdList.EBONKIT("frostveil status"); assert(chat[#chat - 4]:find("1 of its gift place(s) kept until a second player tells of them", 1, true), chat[#chat - 4])
+        SlashCmdList.EBONKIT("finder"); eq(GetChannelName("Frostveil2"), 5)
+        -- up to 1.9.0 Ebonkit sat in that addon's old channel: left for the new one, unless that addon runs here
+        db.finderJoined = true; CHANNELS.Frostveil, CHANNELS.Frostveil2 = 6, nil; Ebonkit.Apply()
+        eq(GetChannelName("Frostveil"), 0, "the old channel is not left"); eq(GetChannelName("Frostveil2"), 5); eq(db.finderJoined, "Frostveil2")
+        db.finderJoined = true; CHANNELS.Frostveil, CHANNELS.Frostveil2 = 6, nil; LOADED = { FrostveilFinder = true }; METADATA = { FrostveilFinder = { Version = "1.2" } }; Ebonkit.Apply()
+        eq(GetChannelName("Frostveil"), 6, "the channel of an old Finder that runs here was left"); eq(GetChannelName("Frostveil2"), 5, "an old Finder does not join the new channel")
+        Fire("CHAT_MSG_CHANNEL", "FV1;Westfall;Gift;57.60;53.60;33", "Elder", "", "6. Frostveil", "", "", 0, 6, "Frostveil"); assert(not F.Hidden(db.known[2]), "a find in the old channel")
+        -- a Finder from 1.4 on joins its channel by itself, and Ebonkit leaves that to it
+        CHANNELS.Frostveil, CHANNELS.Frostveil2, db.finderJoined = nil, nil, nil; METADATA.FrostveilFinder.Version = "2.0"; Ebonkit.Apply()
+        eq(GetChannelName("Frostveil2"), 0, "joined although that addon does it"); eq(db.finderJoined, nil)
+        LOADED, METADATA = nil, nil; Ebonkit.Apply(); eq(GetChannelName("Frostveil2"), 5)
         db.presents, db.known, db.gifts = keepPresents, keepKnown, keepGifts
         Ebonkit.ToggleFrostveil(); Ebonkit.ToggleFrostveil()
     end
@@ -1110,7 +1184,10 @@ do
     Ebonkit.ToggleFrostveil()
     eq(ns.db.frostveil.open, true, "open state not remembered")
     for _, name in ipairs(UISpecialFrames) do assert(name ~= "EbonkitFrostveilFrame", "Escape would close the tracker") end
+    -- a place of the other addon kept by 1.9.0 or older has the one player who told of it
+    table.insert(ns.db.frostveil.known, { z = "Westfall", s = "", x = 20, y = 20, finder = true, from = "Old" })
     win:Hide(); ns.Frostveil.Init(); Tick(1.1); assert(win:IsShown(), "not opened again at login")
+    eq(ns.db.frostveil.known[1].by[1], "Old"); assert(ns.Frostveil.Hidden(ns.db.frostveil.known[1])); ns.db.frostveil.known = {}
     eq(ns.db.frostveil.channel, false, "a channel switched off is switched on again at the next login")
     -- the arrow to the nearest gift not taken
     do
@@ -1225,7 +1302,7 @@ do
     end
     -- the notice of a find in the zone, and the pins on the map
     do
-        local function finder(text, sender) Fire("CHAT_MSG_CHANNEL", text, sender, "", "6. Frostveil", "", "", 0, 6, "Frostveil") end
+        local function finder(text, sender) Fire("CHAT_MSG_CHANNEL", text, sender, "", "6. Frostveil2", "", "", 0, 6, "Frostveil2") end
         local keepKnown, keepPresents, keepZone, keepPos = db.known, db.presents, ZONE, EbonholdGetPlayerPosition
         db.known, db.presents, db.toast, db.finder = {}, {}, true, true
         ZONE = "Westfall"; EbonholdGetPlayerPosition = function() return -10000, 1967, 40, 0 end
@@ -1247,8 +1324,9 @@ do
         channel("EKF1:F^31~40~40~-9000~100~57~Elwynn Forest~Goldshire", "Scout"); eq(#chat, lines + 1, "another zone"); assert(not toast:IsShown())
         channel("EKF1:F^40~30~30~-10100~1967~40~Westfall~Sentinel Hill", "Other"); eq(#chat, lines + 1); assert(not toast:IsShown(), "known already")
         -- the other addon's finds: a notice, unless that addon runs and shows its own
-        finder("FV1;Westfall;Gift;70.00;20.00;33", "Moo"); assert(toast:IsShown(), "a Finder find"); toast:Hide(); eq(#chat, lines + 1)
-        LOADED = { FrostveilFinder = true }; finder("FV1;Westfall;Gift;80.00;20.00;33", "Moo"); assert(not toast:IsShown(), "two notices"); eq(#chat, lines + 2)
+        finder("FV1;Westfall;Gift;70.00;20.00;33", "Moo"); assert(not toast:IsShown(), "a notice on one player's word")
+        finder("FV1;Westfall;Gift;70.00;20.00;33", "Other"); assert(toast:IsShown(), "a Finder find"); assert(toast.head:GetText():find("Moo and Other", 1, true), toast.head:GetText()); toast:Hide(); eq(#chat, lines + 1)
+        LOADED = { FrostveilFinder = true }; finder("FV1;Westfall;Gift;80.00;20.00;33", "Moo"); finder("FV1;Westfall;Gift;80.00;20.00;33", "Other"); assert(not toast:IsShown(), "two notices"); eq(#chat, lines + 2)
         LOADED = nil
         -- switched off: chat lines as before
         SlashCmdList.EBONKIT("toast"); eq(db.toast, false); channel("EKF1:F^40~35~75~-10600~1700~40~Westfall~The Dead Acre", "Scout"); assert(not toast:IsShown()); eq(#chat, lines + 4)
@@ -1291,6 +1369,14 @@ do
         ns.Pins.Draw(); assert(theirs:IsShown(), "hidden without that addon loaded"); eq(ns.Pins.Theirs(), 0)
         LOADED = { FrostveilFinder = true }; ns.Pins.Draw(); assert(not theirs:IsShown() and stranger:IsShown(), "their pin hidden, others left alone"); eq(ns.Pins.Theirs(), 1)
         theirs:Show(); assert(not theirs:IsShown(), "shown again by its addon")
+        -- the same button with that addon's world boss on it (its version 2.0) is left alone
+        local picture = theirs:GetRegions(); picture:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_8")
+        theirs:Show(); ns.Pins.Draw(); assert(theirs:IsShown(), "a world boss of the other addon is hidden")
+        picture:SetTexture("Interface\\AddOns\\FrostveilFinder\\Present"); ns.Pins.Draw(); assert(not theirs:IsShown(), "a present on the same button stays")
+        -- a button that first carried a boss and then a gift
+        local late = CreateFrame("Button", nil, WorldMapButton); local latePicture = late:CreateTexture(); latePicture:SetTexture("Interface\\GossipFrame\\VendorGossipIcon")
+        ns.Pins.Draw(); assert(late:IsShown()); eq(ns.Pins.Theirs(), 1)
+        latePicture:SetTexture("Interface\\AddOns\\FrostveilFinder\\Gift"); ns.Pins.Draw(); assert(not late:IsShown(), "a button used again for a gift"); eq(ns.Pins.Theirs(), 2)
         SlashCmdList.EBONKIT("pins"); eq(db.pins, false); eq(#shownPins(), 0, "off"); theirs:Show(); assert(theirs:IsShown(), "theirs are back with ours off")
         SlashCmdList.EBONKIT("pins"); Tick(0.6); eq(#shownPins(), 5); assert(not theirs:IsShown())
         LOADED = nil; WorldMapFrame:Hide(); MAPZOOM = nil

@@ -97,7 +97,11 @@ Presents are boxes in the world like gifts, opened once each; they raise Frostve
 
 ### Finds from Frostveil Finder
 
-[Frostveil Finder](https://github.com/myAgentic/Moophistos-Addons) is another addon for the same gifts. Its players tell their finds in the chat channel "Frostveil". Ebonkit joins that channel and takes those gifts and presents into your list; with the server interface's map borders they get world coordinates, so the arrow works for them. Its coded lines are hidden from chat, what people type there is not. Ebonkit only listens: it sends nothing in that addon's form. `/ebonkit finder` or the options switch it off and leave the channel. Its places are less sure than Ebonkit's own: that addon's players also pass on places somebody typed or marked by hand. They show as "not taken? - Finder", are never passed on by Ebonkit, and entries in the corner of a map (1.0, 1.0), which that network carries for many zones, are dropped. `/ebonkit finder clear` forgets everything that came from it.
+[Frostveil Finder](https://github.com/myAgentic/Moophistos-Addons) is another addon for the same gifts. Its players tell their finds in the chat channel "Frostveil2" (since its version 1.4; "Frostveil" before). Ebonkit joins that channel and keeps those gifts and presents; with the server interface's map borders they get world coordinates, so the arrow works for them. Its coded lines are hidden from chat, what people type there is not. Ebonkit only listens: it sends nothing in that addon's form. `/ebonkit finder` or the options switch it off and leave the channel.
+
+One player's word is not enough for these places, because that addon's players also pass on places somebody typed or marked by hand. A place is kept, and shows in the list, on the map and to the arrow once **two different players** told of it: each opened the box (a find, or the confirmation that addon sends when a second player opens it), or passes it on as opened by two. An Ebonkit player telling of the same place shows it at once. A place that waits is dropped when the player who told of it takes it back, or two players report that nothing is there. `/ebonkit frostveil status` says how many wait. Places of that addon show as "not taken - Finder: Name and Name", are never passed on by Ebonkit, and entries in the corner of a map, which its old versions made by mistake, are dropped. `/ebonkit finder clear` forgets everything that came from it.
+
+Ebonkit hears what is said while you are online. The lists that two Frostveil Finders exchange in whispers at login, and the places that come with its download, are not read.
 
 ### Update notice
 
@@ -109,9 +113,9 @@ An arrow floats on screen and points to the nearest gift you have not taken, wit
 
 ### Pins on the world map
 
-Every gift and every heap of presents you have not opened gets a pin on the world map of its zone. Places close together share one pin. Click a pin and the arrow keeps to that place until it is taken; shift-click marks it as taken; ctrl-click discards everything under the pin. A discarded place (also one forgotten with a right-click in the list) is not taken again when somebody tells of it; `/ebonkit frostveil unignore` lifts that. Places that came through Frostveil Finder are drawn fainter. A pin is where the finder stood, so the box is about there.
+Every gift and every heap of presents you have not opened gets a pin on the world map of its zone. Places close together share one pin. Click a pin and the arrow keeps to that place until it is taken; shift-click marks it as taken; ctrl-click discards everything under the pin. A discarded place (also one forgotten with a right-click in the list) is not taken again when somebody tells of it; `/ebonkit frostveil unignore` lifts that. Places that came through Frostveil Finder are drawn fainter, and get no pin before two players told of them. A pin is where the finder stood, so the box is about there.
 
-With Frostveil Finder installed as well, its map pins are hidden while Ebonkit's are on, so nothing is pinned twice (its minimap icons are left alone: Ebonkit has none). `/ebonkit pins` or the options switch Ebonkit's pins off, and the other addon's come back.
+With Frostveil Finder installed as well, its map pins for gifts and presents are hidden while Ebonkit's are on, so nothing is pinned twice (its pins for world bosses and its minimap icons are left alone: Ebonkit has none). That addon knows more places than Ebonkit hears of, so you may prefer its pins. `/ebonkit pins` or the options switch Ebonkit's pins off, and the other addon's come back.
 
 ### Notice of a find nearby
 

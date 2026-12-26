@@ -73,7 +73,7 @@ ns.defaults = {
         players = {},        -- [realm][name] = { max, last, at }
     },
     frostveil = {
-        finder   = true,     -- listen to the finds of the addon Frostveil Finder (its chat channel "Frostveil")
+        finder   = true,     -- listen to the finds of the addon Frostveil Finder (its chat channel "Frostveil2")
         updates  = true,     -- say so when another player has a newer Ebonkit
         arrow    = true,     -- an arrow to the nearest gift not taken
         pins     = true,     -- pins on the world map for what is not opened yet
@@ -84,7 +84,8 @@ ns.defaults = {
         auto     = true,     -- tell the group of each gift found, and a new party member the whole list
         filter   = "all",    -- all | taken | open
         gifts    = {},       -- { n, t, z, s, m, x, y, wx, wy, wz, c }: one per gift taken, where it was opened
-        known    = {},       -- { z, s, m, x, y, wx, wy, wz, from, t }: gifts other players told of, not taken here
+        known    = {},       -- { z, s, m, x, y, wx, wy, wz, from, t }: gifts other players told of, not taken here;
+                             -- from Frostveil Finder also finder = true, by = { names }: shown from two names on
         presents = {},       -- [zone .. "\031" .. subzone] = { z, s, n, t, r = { [reward] = quantity }, ... }
     },
     minimap = {

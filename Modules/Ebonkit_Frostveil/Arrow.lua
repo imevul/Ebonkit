@@ -64,8 +64,9 @@ function M.Nearest()
     local zone = GetRealZoneText and GetRealZoneText() or ""
     local continent = Continent(zone)
     local best, bestSquare
+    local Hidden = ns.Frostveil.Hidden   -- places of the other addon that wait for a second player
     for _, place in ipairs(db.known) do
-        if place.wx and place.wy and not skipped[place]
+        if place.wx and place.wy and not skipped[place] and not Hidden(place)
             and (place.z == zone or (continent and Continent(place.z) == continent)) then
             local dx, dy, dz = place.wx - x, place.wy - y, (place.wz or z) - z
             local square = dx * dx + dy * dy + dz * dz
@@ -74,7 +75,7 @@ function M.Nearest()
     end
     -- and the present spots with presents left
     for _, spot in pairs(db.presents) do
-        if type(spot) == "table" and spot.wx and spot.wy and not skipped[spot] and ns.Frostveil.SpotLeft(spot) > 0
+        if type(spot) == "table" and spot.wx and spot.wy and not skipped[spot] and not Hidden(spot) and ns.Frostveil.SpotLeft(spot) > 0
             and (spot.z == zone or (continent and Continent(spot.z) == continent)) then
             local dx, dy, dz = spot.wx - x, spot.wy - y, (spot.wz or z) - z
             local square = dx * dx + dy * dy + dz * dz

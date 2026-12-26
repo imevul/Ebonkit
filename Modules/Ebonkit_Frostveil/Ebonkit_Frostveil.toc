@@ -1,0 +1,15 @@
+## Interface: 30300
+## Title: Ebonkit: Frostveil Gifts
+## Notes: Module of Ebonkit: the Frostveil Gift and Present tracker. Loaded by Ebonkit when its switch is on (/ebonkit modules).
+## Author: Imevul
+## Version: 1.9.0
+## X-License: Apache-2.0
+## Dependencies: Ebonkit
+## OptionalDeps: ProjectEbonhold
+## LoadOnDemand: 1
+
+Frostveil.lua
+Arrow.lua
+Pins.lua
+Toast.lua
+Options.lua

@@ -4,7 +4,7 @@
 -- Nothing else tells it for somebody else, so this module remembers the highest one each player
 -- was seen with and shows it on that player's tooltip. It only reads chat: nothing is sent.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
@@ -175,3 +175,6 @@ function M.Init()
         end
     end)
 end
+
+ns.Command("seen", function(name) ns.SeenReport(name) end)
+ns.Help("seen <name> - the Torment a player was seen on")

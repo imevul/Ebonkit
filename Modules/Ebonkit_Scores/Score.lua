@@ -6,7 +6,7 @@
 --     player score = gear score + build score
 -- The Torment is an estimate from the two parts. See Torment() for what it assumes.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
@@ -688,3 +688,6 @@ function M.Apply()
     M.Invalidate()
     UpdateSheet()
 end
+
+ns.Command("score", function() ns.ScoreReport() end)
+ns.Help("score - gear, build and player score")

@@ -1,0 +1,13 @@
+## Interface: 30300
+## Title: Ebonkit: Scores
+## Notes: Module of Ebonkit: gear score, player score, a Torment estimate and the Torment other players were seen on. Loaded by Ebonkit when its switch is on (/ebonkit modules).
+## Author: Imevul
+## Version: 1.9.0
+## X-License: Apache-2.0
+## Dependencies: Ebonkit
+## OptionalDeps: ProjectEbonhold, Resonance
+## LoadOnDemand: 1
+
+Score.lua
+Seen.lua
+Options.lua

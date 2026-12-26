@@ -3,7 +3,7 @@
 -- earned and how far each one is. This window puts the two together: what is left, sorted by
 -- how close it is or by how much it gives. Nothing is sent to the server.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
@@ -428,5 +428,6 @@ function M.Init()
     end)
 end
 
-BINDING_HEADER_EBONKITWINDOWS = "Ebonkit - Windows"
-BINDING_NAME_EBONKIT_ASHES = "Soul Ash achievements"
+ns.Command("ashes", ns.ToggleAshes)
+ns.Command("ash", ns.ToggleAshes)
+ns.Help("ashes - Soul Ash achievements")

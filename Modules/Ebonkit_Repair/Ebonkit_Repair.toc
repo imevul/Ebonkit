@@ -1,0 +1,12 @@
+## Interface: 30300
+## Title: Ebonkit: Repair
+## Notes: Module of Ebonkit: auto-repair at merchants and through the Toolbelt. Loaded by Ebonkit when its switch is on (/ebonkit modules).
+## Author: Imevul
+## Version: 1.9.0
+## X-License: Apache-2.0
+## Dependencies: Ebonkit
+## OptionalDeps: ProjectEbonhold
+## LoadOnDemand: 1
+
+Repair.lua
+Options.lua

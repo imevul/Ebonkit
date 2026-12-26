@@ -4,23 +4,44 @@ Small utilities for Project Ebonhold. Options: `/ebonkit` (or `/ek`), also under
 
 ## Install
 
-Download the latest `Ebonkit-x.y.z.zip` from [Releases](https://github.com/imevul/Ebonkit/releases/latest) and unpack it into `Interface/AddOns` of the game folder, so that `Interface/AddOns/Ebonkit/Ebonkit.toc` exists. A release is made by itself whenever a new version is pushed.
+Download the latest `Ebonkit-x.y.z.zip` from [Releases](https://github.com/imevul/Ebonkit/releases/latest) and unpack it into `Interface/AddOns` of the game folder. The zip holds several folders, `Ebonkit` and one `Ebonkit_...` for each module: all of them go next to each other, so that `Interface/AddOns/Ebonkit/Ebonkit.toc` and `Interface/AddOns/Ebonkit_Repair/Ebonkit_Repair.toc` exist. A release is made by itself whenever a new version is pushed.
+
+## Modules
+
+Each feature is a module, an addon of its own that Ebonkit loads at login:
+
+| Module | Folder | What it does |
+|---|---|---|
+| Repair | `Ebonkit_Repair` | auto-repair |
+| Callboard | `Ebonkit_Callboard` | Call Board contracts taken and turned in |
+| Toolbelt | `Ebonkit_Toolbelt` | the Toolbelt hotbar and its key bindings |
+| Scores | `Ebonkit_Scores` | gear score, player score, Torment estimate, the Torment of other players |
+| Advisor | `Ebonkit_Advisor` | the offering advisor |
+| Soul Ashes | `Ebonkit_Ashes` | the Soul Ash achievement list |
+| Frostveil Gifts | `Ebonkit_Frostveil` | the Frostveil tracker, arrow, pins and notices |
+
+The options (`/ebonkit`, under Interface > AddOns) have a page for each module with settings, and a last page, **Modules** (`/ebonkit modules`), with a switch for each and a button that reloads the interface. A module that is switched off is not loaded at all: its code does not run, its page and its commands are gone, and a key bound to it says the module is off. The switches are kept for the account and take effect at the next reload.
+
+The modules are load-on-demand addons, so the game's own AddOns list shows them as such and does not load them by itself: Ebonkit does. One that is switched off there for a character stays off for that character until its switch on the Modules page is ticked again.
 
 ## Auto-repair
 
 - **At merchants**: repairs everything when a merchant that repairs opens (once per visit), with guild funds if you ask for it and they cover the cost.
 - **With the Toolbelt** (off by default, needs the Toolbelt's Vendor): out of combat, repairs from anywhere once your most worn item drops below a percentage.
 
-## The Whole Board
+## Call Board contracts
 
-Turns the Call Board contract in when it is complete and takes it when you do not hold it. The contract is found by its title (changeable in the options).
+Takes and turns in four contracts of the Call Board for you. The options have a table with a row for each and two boxes, auto-take (taken when the board offers it and you do not hold it) and auto-turn-in (claimed when it is complete):
 
-The server only accepts this next to a Call Board, or anywhere if the character owns the Toolbelt's portable Call Board:
+- **The Whole Board** (claim other contracts): both on by default.
+- **Everything, Given Up** (prestige), **One More Door** (Dungeon Finder runs), **A Life, Lived Through** (level 80 in one run): off until you tick them.
+
+The contracts are found by their title. The server only accepts this next to a Call Board, or anywhere if the character owns the Toolbelt's portable Call Board:
 
 - With the portable board, Ebonkit watches the quest log and does it by itself.
 - Without it, it happens when you open the Call Board.
 
-A contract whose claim costs gold is never claimed automatically.
+One request is sent at a time, two seconds apart at the least; the board the server sends after each brings the next. A contract whose claim costs gold is never claimed automatically. `/ebonkit status` prints what the module saw.
 
 ## Toolbelt hotbar
 
@@ -122,7 +143,11 @@ It only reads what the server already sent to its own interface. It never offers
 
 ## Testing
 
-`lua5.1 Ebonkit/tools/mock.lua .` from the AddOns folder runs the addon against a strict mock of the 3.3.5 API (add `noresonance` to run it without Resonance). It checks the arithmetic and that nothing errors; it proves nothing about the server.
+`lua5.1 Ebonkit/tools/mock.lua .` from the AddOns folder runs the addon against a strict mock of the 3.3.5 API (add `noresonance` to run it without Resonance). `lua5.1 Ebonkit/tools/mock.lua . noresonance lean` is a short second run with most modules switched off and the settings of an older version. Both check the arithmetic and that nothing errors; they prove nothing about the server.
+
+## Working on it
+
+The repository is the `Ebonkit` folder. The modules are kept inside it, in `Modules/Ebonkit_*`, because the game only loads addons that are folders of `Interface/AddOns`: a release unpacks them next to `Ebonkit`, and a working copy that sits in `Interface/AddOns` links them there with `sh Ebonkit/tools/link.sh`. A module's files start with `local ADDON, ns = "Ebonkit", Ebonkit` and share the core's table; the core (`Core.lua`) holds the saved settings and their defaults for every module, the list of modules, the key bindings and the `/ebonkit` command, to which a module adds its own (`ns.Command`, `ns.Help`). `Options.lua` of the core is the kit the pages are built with (`ns.Options.Page`). The version is in every `.toc` and must be the same in all of them.
 
 ## License
 

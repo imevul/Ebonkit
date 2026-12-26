@@ -19,7 +19,7 @@
 -- Nothing is sent to the server's own interface: it reads chat and the character's position, and
 -- talks to other players' Ebonkit.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
@@ -1678,4 +1678,28 @@ function M.Init()
     end)
 end
 
-BINDING_NAME_EBONKIT_FROSTVEIL = "Frostveil Gifts and Presents"
+-- ── /ebonkit ─────────────────────────────────────────────────────────────────
+ns.Command("frostveil", function() ns.ToggleFrostveil() end)
+ns.Command("gifts", function() ns.ToggleFrostveil() end)
+ns.Command("frostveil status", function() ns.FrostveilStatus() end)
+ns.Command("frostveil unignore", function()
+    ns.Print(M.Unignore() .. " discarded Frostveil place(s) may be told to you again.")
+end)
+-- chat lower-cases what is typed: names are written with a capital
+ns.Command("share", function(name) ns.FrostveilShare(name:sub(1, 1):upper() .. name:sub(2)) end)
+ns.Command("finder", function()
+    ns.db.frostveil.finder = not ns.db.frostveil.finder
+    ns.Changed()
+    ns.Print("listening to the finds of Frostveil Finder is " .. (ns.db.frostveil.finder and "on: Ebonkit joins the chat channel \"Frostveil\"." or "off."))
+end)
+ns.Command("finder clear", function()
+    ns.Print("forgot " .. M.ClearFinder() .. " place(s) that came from Frostveil Finder.")
+    ns.Changed()
+end)
+ns.Command("updates", function()
+    ns.db.frostveil.updates = not ns.db.frostveil.updates
+    ns.Print("the notice of a newer Ebonkit is " .. (ns.db.frostveil.updates and "on." or "off."))
+    ns.Changed()
+end)
+ns.Help("frostveil - Frostveil Gifts and Presents, taken and not (frostveil status: what the sharing did) | share <name> - send your gift places to a player | frostveil unignore - let discarded places be told again")
+ns.Help("finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told) | updates - the notice of a newer Ebonkit on or off")

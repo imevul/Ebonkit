@@ -1,0 +1,12 @@
+## Interface: 30300
+## Title: Ebonkit: Callboard
+## Notes: Module of Ebonkit: takes and turns in the Call Board contracts you pick. Loaded by Ebonkit when its switch is on (/ebonkit modules).
+## Author: Imevul
+## Version: 1.9.0
+## X-License: Apache-2.0
+## Dependencies: Ebonkit
+## OptionalDeps: ProjectEbonhold
+## LoadOnDemand: 1
+
+Callboard.lua
+Options.lua

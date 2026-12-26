@@ -1,5 +1,5 @@
-# Makes a release when the version in Ebonkit.toc has no tag yet: the addon folder as a zip,
-# ready to unpack into Interface/AddOns.
+# Makes a release when the version in Ebonkit.toc has no tag yet: a zip with the addon folder and a
+# folder for each module (kept in Modules/ here), ready to unpack into Interface/AddOns.
 name: Release
 
 on:
@@ -46,6 +46,8 @@ jobs:
           sudo apt-get install -y -qq lua5.1
           lua5.1 Ebonkit/tools/mock.lua . noresonance > test.log 2>&1 || { tail -n 40 test.log; exit 1; }
           tail -n 1 test.log
+          lua5.1 Ebonkit/tools/mock.lua . noresonance lean > lean.log 2>&1 || { tail -n 40 lean.log; exit 1; }
+          tail -n 1 lean.log
 
       - name: Pack
         if: steps.version.outputs.new == 'true'
@@ -53,7 +55,10 @@ jobs:
           mkdir -p dist/Ebonkit
           git -C Ebonkit archive HEAD | tar -x -C dist/Ebonkit
           rm -rf dist/Ebonkit/tools dist/Ebonkit/.github
-          (cd dist && zip -r -q "Ebonkit-${{ steps.version.outputs.version }}.zip" Ebonkit)
+          # each module is an addon of its own: a folder next to Ebonkit
+          mv dist/Ebonkit/Modules/Ebonkit_* dist/
+          rmdir dist/Ebonkit/Modules
+          (cd dist && zip -r -q "Ebonkit-${{ steps.version.outputs.version }}.zip" Ebonkit Ebonkit_*)
           unzip -l "dist/Ebonkit-${{ steps.version.outputs.version }}.zip"
 
       - name: Release
@@ -65,7 +70,7 @@ jobs:
         run: |
           previous=$(git describe --tags --abbrev=0 2> /dev/null || true)
           {
-            echo "Unpack the zip into \`Interface/AddOns\` of the game folder, so that \`Interface/AddOns/Ebonkit/Ebonkit.toc\` exists."
+            echo "Unpack the zip into \`Interface/AddOns\` of the game folder: every folder of it (\`Ebonkit\` and the \`Ebonkit_...\` modules) next to each other, so that \`Interface/AddOns/Ebonkit/Ebonkit.toc\` and \`Interface/AddOns/Ebonkit_Repair/Ebonkit_Repair.toc\` exist."
             echo
             echo "## Changes"
             if [ -n "$previous" ]; then

@@ -4,7 +4,7 @@
 -- It only reads what the server already sent to its own interface: nothing is requested, and
 -- nothing is ever offered, taken or accepted from here.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
@@ -402,4 +402,5 @@ function ns.ToggleOffering()
     if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
-BINDING_NAME_EBONKIT_OFFERING = "Offering advisor"
+ns.Command("offering", ns.ToggleOffering)
+ns.Help("offering - show or hide the offering advisor")

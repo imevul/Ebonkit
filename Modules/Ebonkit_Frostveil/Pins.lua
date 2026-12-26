@@ -9,7 +9,7 @@
 -- on, that addon's are hidden: its pins are found among the map's children by their picture
 -- (a file of that addon) and hidden again whenever they are shown. Nothing of it is changed.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
@@ -192,3 +192,10 @@ function M.Init()
     end)
     driver:SetScript("OnShow", function() since = EVERY end)
 end
+
+ns.Command("pins", function()
+    ns.db.frostveil.pins = not ns.db.frostveil.pins
+    ns.Print("the Frostveil pins on the world map are " .. (ns.db.frostveil.pins and "on." or "off."))
+    ns.Changed()
+end)
+ns.Help("pins - Frostveil pins on the world map")

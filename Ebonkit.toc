@@ -1,24 +1,13 @@
 ## Interface: 30300
 ## Title: Ebonkit
-## Notes: Small utilities for Project Ebonhold: auto-repair, "The Whole Board", a Toolbelt hotbar, gear and player score, Soul Ash achievements, an offering advisor and a Frostveil Gift tracker.
+## Notes: Small utilities for Project Ebonhold, each a module that can be switched off: auto-repair, Call Board contracts, a Toolbelt hotbar, gear and player score, an offering advisor, Soul Ash achievements and a Frostveil Gift tracker.
 ## Author: Imevul
-## Version: 1.8.1
+## Version: 1.9.0
 ## X-License: Apache-2.0
 ## OptionalDeps: ProjectEbonhold, Resonance
 ## SavedVariables: EbonkitDB
 
 Core.lua
 Flat.lua
-Repair.lua
-Board.lua
-Bar.lua
-Score.lua
-Seen.lua
-Frostveil.lua
-Arrow.lua
-Pins.lua
-Toast.lua
-Ashes.lua
-Offering.lua
 Minimap.lua
 Options.lua

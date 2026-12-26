@@ -4,7 +4,7 @@
 -- 2. Through the Toolbelt's Vendor (when the character owns it): anywhere, out
 --    of combat, once the most worn item drops below a percentage.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)

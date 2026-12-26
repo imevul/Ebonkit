@@ -7,7 +7,7 @@
 -- function the arrow turns with the character instead; without the client's position function
 -- there is no arrow. Everything here is local: nothing is sent.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
@@ -501,3 +501,14 @@ function ns.ArrowReset()
         frame:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
     end
 end
+
+-- ── /ebonkit ─────────────────────────────────────────────────────────────────
+ns.Command("arrow", function()
+    ns.db.frostveil.arrow = not ns.db.frostveil.arrow
+    ns.Print("the arrow to the nearest Frostveil Gift is " .. (ns.db.frostveil.arrow and "on: it shows when a gift you have not taken is known on this continent." or "off."))
+    ns.Changed()
+end)
+ns.Command("arrow check", function() ns.ArrowCheck(); ns.Changed() end)
+ns.Command("arrow scale", function(text) ns.ArrowScale(text); ns.Changed() end)
+ns.Command("arrow reset", function() ns.ArrowReset(); ns.Changed() end)
+ns.Help("arrow - the arrow to the nearest gift not taken (arrow reset: its position; arrow check, arrow scale: its place on screen)")

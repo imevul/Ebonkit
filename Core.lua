@@ -1,13 +1,43 @@
 -- Ebonkit: small utilities for Project Ebonhold.
--- Core: saved settings, a timer, shared helpers, the module list and the slash command.
+-- Core: saved settings, a timer, shared helpers, the modules and the slash command.
+--
+-- Every feature is a module: an addon of its own (Ebonkit_Repair, Ebonkit_Callboard...) that is
+-- load-on-demand and that this one loads at login when its switch is on (Options > Modules, kept for
+-- the account). A module that is off is not loaded at all.
 
 local ADDON, ns = ...
 
-Ebonkit = ns   -- global handle (key bindings, /run)
+Ebonkit = ns   -- global handle: the modules, the key bindings, /run
 
 ns.PREFIX = "|cff66ccff[Ebonkit]|r "
+ns.VERSION = GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version") or "?"
+
+-- The modules, in the order they load (which is the order of their pages in the options).
+-- commands: the first word of the /ebonkit commands a module owns, to say so when it is off.
+ns.MODULES = {
+    { key = "Repair", title = "Repair",
+      text = "Repairs at merchants, and anywhere through the Toolbelt's Vendor." },
+    { key = "Callboard", title = "Callboard", commands = { "status" },
+      text = "Takes and turns in the Call Board contracts you pick, The Whole Board among them." },
+    { key = "Toolbelt", title = "Toolbelt", commands = { "bar", "lock", "unlock", "reset" },
+      text = "A hotbar with a button for each Toolbelt feature and waystone shortcut, and their key bindings." },
+    { key = "Scores", title = "Scores", commands = { "score", "seen" },
+      text = "Gear score, player score and a Torment estimate; the Torment other players were seen on." },
+    { key = "Advisor", title = "Advisor", commands = { "offering" },
+      text = "A small panel: what an offering would bank now and what a death would cost." },
+    { key = "Ashes", title = "Soul Ashes", commands = { "ashes", "ash" },
+      text = "The achievements that raise your Soul Ash multiplier: /ebonkit ashes, or shift-click the minimap button." },
+    { key = "Frostveil", title = "Frostveil Gifts", commands = { "frostveil", "gifts", "share", "finder", "updates", "arrow", "pins", "toast" },
+      text = "The Frostveil Gift and Present tracker: its window, sharing, the arrow, the map pins and the notices." },
+}
+ns.moduleByKey = {}
+for _, m in ipairs(ns.MODULES) do
+    m.addon = ADDON .. "_" .. m.key
+    ns.moduleByKey[m.key] = m
+end
 
 ns.defaults = {
+    modules = {},            -- [module key] = false: not loaded (filled below: every module is on at first)
     repair = {
         merchant  = true,    -- repair all when a merchant window opens
         guild     = false,   -- pay with guild funds when they cover it
@@ -16,10 +46,13 @@ ns.defaults = {
         verbose   = true,
     },
     board = {
-        turnIn    = true,
-        take      = true,
-        questName = "The Whole Board",
-        verbose   = true,
+        verbose = true,
+        quests  = {          -- [key of ns.BOARD_QUESTS] = which of the two is done for you
+            whole      = { take = true,  turnIn = true },
+            everything = { take = false, turnIn = false },
+            door       = { take = false, turnIn = false },
+            life       = { take = false, turnIn = false },
+        },
     },
     bar = {
         enabled      = true,
@@ -69,6 +102,28 @@ ns.defaults = {
         scale        = 1,
     },
 }
+
+for _, m in ipairs(ns.MODULES) do ns.defaults.modules[m.key] = true end
+
+-- The Call Board contracts the Callboard module can take and turn in, by the title the board shows.
+ns.BOARD_QUESTS = {
+    { key = "whole",      title = "The Whole Board",        goal = "Claim other contracts of the Call Board." },
+    { key = "everything", title = "Everything, Given Up",   goal = "Prestige your account." },
+    { key = "door",       title = "One More Door",          goal = "Complete Dungeon Finder runs." },
+    { key = "life",       title = "A Life, Lived Through",  goal = "Reach level 80 in a single run." },
+}
+
+-- Settings of an older version, moved to where this one keeps them.
+local function Migrate(db)
+    local board = db.board
+    if type(board) == "table" then
+        -- up to 1.8: one contract, with a name that could be changed
+        if board.quests == nil and (board.turnIn ~= nil or board.take ~= nil) then
+            board.quests = { whole = { take = board.take and true or false, turnIn = board.turnIn and true or false } }
+        end
+        board.turnIn, board.take, board.questName = nil, nil, nil
+    end
+end
 
 local function ApplyDefaults(db, defaults)
     for k, v in pairs(defaults) do
@@ -151,13 +206,88 @@ function ns.TormentName(torment)
 end
 
 -- ── Modules ──────────────────────────────────────────────────────────────────
--- A module is a table with an optional Init() (once, at login) and Apply()
+-- Each file of a module adds a part: a table with an optional Init() (once, at login) and Apply()
 -- (after any setting changed).
 ns.modules = {}
 
 function ns.Apply()
     for _, m in ipairs(ns.modules) do
         if m.Apply then m.Apply() end
+    end
+end
+
+-- After a setting changed outside the options: the parts follow, and the options when they are open.
+function ns.Changed()
+    ns.Apply()
+    if ns.RefreshOptions then ns.RefreshOptions() end
+end
+
+function ns.ModuleLoaded(key)
+    local m = ns.moduleByKey[key]
+    return (m and IsAddOnLoaded(m.addon)) and true or false
+end
+
+-- Where a module stands:
+--   "on" / "off"       loaded and wanted / not loaded and not wanted
+--   "starts" / "stops" the switch was changed: it follows at the next reload of the interface
+--   "disabled"         wanted, but switched off in the game's own AddOns list for this character
+--   "missing"          wanted, but its folder is not in Interface/AddOns
+--   "failed"           wanted, and the game refused to load it at login for another reason
+function ns.ModuleState(m)
+    local wanted = ns.db.modules[m.key] ~= false
+    if IsAddOnLoaded(m.addon) then return wanted and "on" or "stops" end
+    if not wanted then return "off" end
+    local name, _, _, enabled, _, reason = GetAddOnInfo(m.addon)
+    if not name or reason == "MISSING" then return "missing" end
+    if not enabled or reason == "DISABLED" then return "disabled" end
+    if m.failed and m.failed ~= "DISABLED" and m.failed ~= "MISSING" then return "failed" end
+    return "starts"
+end
+
+-- The switch of a module. It is kept for the account and read at login: nothing is loaded or
+-- unloaded here, that takes a reload of the interface.
+function ns.SetModule(key, on)
+    local m = ns.moduleByKey[key]
+    if not m then return end
+    ns.db.modules[key] = on and true or false
+    if on and ns.ModuleState(m) == "disabled" then EnableAddOn(m.addon) end
+end
+
+-- True when a switch no longer matches what is loaded.
+function ns.ModulesChanged()
+    for _, m in ipairs(ns.MODULES) do
+        local state = ns.ModuleState(m)
+        if state == "starts" or state == "stops" then return true end
+    end
+    return false
+end
+
+local function LoadModules()
+    for _, m in ipairs(ns.MODULES) do
+        if ns.db.modules[m.key] ~= false and not IsAddOnLoaded(m.addon) then
+            local loaded, reason = LoadAddOn(m.addon)
+            if not loaded then m.failed = reason or "UNKNOWN" end
+        end
+    end
+end
+
+-- What kept a wanted module from loading, said once at login.
+local function ReportModules()
+    local missing, wanted = {}, 0
+    for _, m in ipairs(ns.MODULES) do
+        if ns.db.modules[m.key] ~= false then wanted = wanted + 1 end
+        if m.failed == "MISSING" then
+            table.insert(missing, m.addon)
+        elseif m.failed == "DISABLED" then
+            ns.Print("the " .. m.title .. " module is switched off in the game's AddOns list for this character. /ebonkit modules switches it on again.")
+        elseif m.failed then
+            ns.Print("the " .. m.title .. " module did not load (" .. tostring(_G["ADDON_" .. m.failed] or m.failed) .. ").")
+        end
+    end
+    if #missing > 0 and #missing == wanted then
+        ns.Print("its modules are not installed. Each is a folder of its own next to Ebonkit: unpack every folder of the release into Interface/AddOns.")
+    elseif #missing > 0 then
+        ns.Print("not installed: " .. table.concat(missing, ", ") .. ". Unpack every folder of the release into Interface/AddOns.")
     end
 end
 
@@ -168,109 +298,100 @@ loader:SetScript("OnEvent", function(self, event, name)
     if event == "ADDON_LOADED" then
         if name ~= ADDON then return end
         EbonkitDB = EbonkitDB or {}
+        Migrate(EbonkitDB)
         ApplyDefaults(EbonkitDB, ns.defaults)
         ns.db = EbonkitDB
+        -- the modules load here, before login, as if they were ordinary addons listed after this one
+        LoadModules()
+        if ns.Options and ns.Options.Finish then ns.Options.Finish() end
     else
         if not ns.db then return end
         for _, m in ipairs(ns.modules) do
             if m.Init then m.Init() end
         end
         ns.Apply()
+        ReportModules()
         if not ProjectEbonhold then
             ns.Print("the Project Ebonhold interface was not found: only merchant repair and the gear score work.")
         end
     end
 end)
 
+-- ── Key bindings ─────────────────────────────────────────────────────────────
+-- Bindings.xml belongs to this addon, so a key stays bound while its module is off. Until a
+-- module is loaded, what its keys (and the minimap button) call says so.
+local function Off(key)
+    return function()
+        ns.Print("the " .. ns.moduleByKey[key].title .. " module is off. /ebonkit modules switches it on.")
+    end
+end
+ns.Use             = Off("Toolbelt")
+ns.ToggleAshes     = Off("Ashes")
+ns.ToggleFrostveil = Off("Frostveil")
+ns.ToggleOffering  = Off("Advisor")
+
+BINDING_HEADER_EBONKIT = "Ebonkit - Toolbelt"
+BINDING_HEADER_EBONKITWINDOWS = "Ebonkit - Windows"
+for name, label in pairs({
+    BANK = "Bank", GUILDBANK = "Guild Bank", MAIL = "Mailbox", AUCTION = "Auction House",
+    CALLBOARD = "Hero's Call Board", ANVIL = "Portable Affix-Anvil", FORGE = "Portable Forge",
+    VENDOR = "Vendor", LOOT = "Scavenger's Eye",
+    ASHES = "Soul Ash achievements", FROSTVEIL = "Frostveil Gifts and Presents", OFFERING = "Offering advisor",
+}) do
+    _G["BINDING_NAME_EBONKIT_" .. name] = label
+end
+
 -- ── Slash command ────────────────────────────────────────────────────────────
+-- A module adds its own: ns.Command("arrow scale", fn) is run for "/ebonkit arrow scale 0.5" with
+-- "0.5" (lower case, as the rest of the line). The longest command that opens the line wins.
+local commands, help = {}, {}
+
+function ns.Command(name, fn)
+    commands[name] = fn
+end
+
+-- One line of /ebonkit help.
+function ns.Help(text)
+    table.insert(help, text)
+end
+
+ns.Command("help", function()
+    ns.Print("/ebonkit (or /ek) - the options | modules - switch modules on and off | minimap - show or hide the minimap button")
+    for _, line in ipairs(help) do ns.Print("  " .. line) end
+end)
+
+ns.Command("minimap", function()
+    ns.db.minimap.show = not ns.db.minimap.show
+    ns.Changed()
+end)
+
+ns.Command("modules", function()
+    if ns.OpenOptions then ns.OpenOptions("Modules") end
+end)
+
 SLASH_EBONKIT1 = "/ebonkit"
 SLASH_EBONKIT2 = "/ek"
 SlashCmdList["EBONKIT"] = function(msg)
     msg = string.lower(strtrim(msg or ""))
-    local seen = msg:match("^seen%s*(.*)$")
-    if seen then
-        if ns.SeenReport then ns.SeenReport(seen) end
+    local best
+    for name in pairs(commands) do
+        if (msg == name or msg:sub(1, #name + 1) == name .. " ") and (not best or #name > #best) then
+            best = name
+        end
+    end
+    if best then
+        commands[best](strtrim(msg:sub(#best + 1)))
         return
     end
-    local share = msg:match("^share%s*(.*)$")
-    if share then
-        -- chat lower-cases what is typed: names are written with a capital
-        if ns.FrostveilShare then ns.FrostveilShare(share:sub(1, 1):upper() .. share:sub(2)) end
-        return
+    -- a command of a module that is not loaded
+    local word = msg:match("^(%S+)")
+    for _, m in ipairs(ns.MODULES) do
+        for _, c in ipairs(m.commands or {}) do
+            if c == word and not ns.ModuleLoaded(m.key) then
+                ns.Print("\"" .. word .. "\" belongs to the " .. m.title .. " module, which is off. /ebonkit modules switches it on.")
+                return
+            end
+        end
     end
-    local bar = ns.db.bar
-    if msg == "lock" then
-        bar.locked = true
-    elseif msg == "unlock" then
-        bar.locked = false
-    elseif msg == "bar" then
-        bar.enabled = not bar.enabled
-    elseif msg == "reset" then
-        bar.pos = nil
-        bar.scale = 1
-    elseif msg == "status" then
-        if ns.BoardStatus then ns.BoardStatus() end
-        return
-    elseif msg == "score" then
-        if ns.ScoreReport then ns.ScoreReport() end
-        return
-    elseif msg == "frostveil unignore" then
-        ns.Print(ns.Frostveil.Unignore() .. " discarded Frostveil place(s) may be told to you again.")
-        return
-    elseif msg == "frostveil status" then
-        if ns.FrostveilStatus then ns.FrostveilStatus() end
-        return
-    elseif msg == "frostveil" or msg == "gifts" then
-        if ns.ToggleFrostveil then ns.ToggleFrostveil() end
-        return
-    elseif msg == "ashes" or msg == "ash" then
-        if ns.ToggleAshes then ns.ToggleAshes() end
-        return
-    elseif msg == "finder clear" then
-        ns.Print("forgot " .. ns.Frostveil.ClearFinder() .. " place(s) that came from Frostveil Finder.")
-    elseif msg == "finder" then
-        ns.db.frostveil.finder = not ns.db.frostveil.finder
-        ns.Apply()
-        ns.Print("listening to the finds of Frostveil Finder is " .. (ns.db.frostveil.finder and "on: Ebonkit joins the chat channel \"Frostveil\"." or "off."))
-    elseif msg == "updates" then
-        ns.db.frostveil.updates = not ns.db.frostveil.updates
-        ns.Print("the notice of a newer Ebonkit is " .. (ns.db.frostveil.updates and "on." or "off."))
-    elseif msg == "arrow" then
-        ns.db.frostveil.arrow = not ns.db.frostveil.arrow
-        ns.Print("the arrow to the nearest Frostveil Gift is " .. (ns.db.frostveil.arrow and "on: it shows when a gift you have not taken is known on this continent." or "off."))
-    elseif msg == "arrow check" then
-        if ns.ArrowCheck then ns.ArrowCheck() end
-    elseif msg:find("^arrow scale") then
-        if ns.ArrowScale then ns.ArrowScale(strtrim(msg:sub(12))) end
-    elseif msg == "arrow reset" then
-        if ns.ArrowReset then ns.ArrowReset() end
-    elseif msg == "pins" then
-        ns.db.frostveil.pins = not ns.db.frostveil.pins
-        ns.Print("the Frostveil pins on the world map are " .. (ns.db.frostveil.pins and "on." or "off."))
-    elseif msg == "toast test" then
-        if ns.Toast then ns.Toast.Test() end
-        return
-    elseif msg == "toast reset" then
-        if ns.ToastReset then ns.ToastReset() end
-        return
-    elseif msg == "toast sound" then
-        ns.db.frostveil.toastSound = not ns.db.frostveil.toastSound
-        ns.Print("the sound with the notice of a find is " .. (ns.db.frostveil.toastSound and "on." or "off."))
-    elseif msg == "toast" then
-        ns.db.frostveil.toast = not ns.db.frostveil.toast
-        ns.Print("the notice on screen of a find in your zone is " .. (ns.db.frostveil.toast and "on." or "off: finds are told in chat."))
-    elseif msg == "minimap" then
-        ns.db.minimap.show = not ns.db.minimap.show
-    elseif msg == "offering" then
-        ns.db.offering.enabled = not ns.db.offering.enabled
-    elseif msg == "help" then
-        ns.Print("/ebonkit - options | score - gear, build and player score | seen <name> - the Torment a player was seen on | ashes - Soul Ash achievements | frostveil - Frostveil Gifts and Presents, taken and not | share <name> - send your gift places to a player | offering - show or hide the offering advisor")
-        ns.Print("/ebonkit bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position | finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told) | updates - the notice of a newer Ebonkit on or off | arrow - the arrow to the nearest gift not taken (arrow reset: its position) | pins - Frostveil pins on the world map | frostveil unignore - let discarded places be told again | toast - the notice of a find in your zone (toast sound, toast test, toast reset) | minimap - show or hide the minimap button | status - what The Whole Board automation saw")
-        return
-    else
-        if ns.OpenOptions then ns.OpenOptions() end
-        return
-    end
-    ns.Apply()
-    if ns.RefreshOptions then ns.RefreshOptions() end
+    if ns.OpenOptions then ns.OpenOptions() end
 end

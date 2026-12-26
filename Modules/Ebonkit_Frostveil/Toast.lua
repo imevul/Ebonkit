@@ -2,7 +2,7 @@
 -- zone you are in, at a place new to you. It fades by itself. Click it and the arrow points
 -- there; right-click puts it away; drag it to move it. Nothing is sent.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 ns.Toast = M
@@ -113,3 +113,18 @@ function ns.ToastReset()
         frame:SetPoint("TOP", UIParent, "TOP", 0, -120)
     end
 end
+
+-- ── /ebonkit ─────────────────────────────────────────────────────────────────
+ns.Command("toast", function()
+    ns.db.frostveil.toast = not ns.db.frostveil.toast
+    ns.Print("the notice on screen of a find in your zone is " .. (ns.db.frostveil.toast and "on." or "off: finds are told in chat."))
+    ns.Changed()
+end)
+ns.Command("toast sound", function()
+    ns.db.frostveil.toastSound = not ns.db.frostveil.toastSound
+    ns.Print("the sound with the notice of a find is " .. (ns.db.frostveil.toastSound and "on." or "off."))
+    ns.Changed()
+end)
+ns.Command("toast test", function() M.Test() end)
+ns.Command("toast reset", function() ns.ToastReset() end)
+ns.Help("toast - the notice of a find in your zone (toast sound, toast test, toast reset)")

@@ -30,17 +30,22 @@ local function OnClick(self, mouse)
     if mouse == "RightButton" then
         if ns.OpenOptions then ns.OpenOptions() end
     elseif IsShiftKeyDown() then
-        if ns.ToggleAshes then ns.ToggleAshes() end
+        ns.ToggleAshes()
     else
-        if ns.ToggleFrostveil then ns.ToggleFrostveil() end
+        ns.ToggleFrostveil()
     end
 end
 
 local function OnEnter(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetText("Ebonkit", 0.4, 0.8, 1)
-    GameTooltip:AddDoubleLine("Click", "Frostveil Gifts and Presents", 1, 0.82, 0, 1, 1, 1)
-    GameTooltip:AddDoubleLine("Shift-click", "Soul Ash achievements", 1, 0.82, 0, 1, 1, 1)
+    -- a window of a module that is off: greyed
+    local function Line(click, what, module)
+        local c = ns.ModuleLoaded(module) and 1 or 0.5
+        GameTooltip:AddDoubleLine(click, what .. (c == 1 and "" or " (module off)"), 1, 0.82, 0, c, c, c)
+    end
+    Line("Click", "Frostveil Gifts and Presents", "Frostveil")
+    Line("Shift-click", "Soul Ash achievements", "Ashes")
     GameTooltip:AddDoubleLine("Right-click", "Options", 1, 0.82, 0, 1, 1, 1)
     GameTooltip:AddLine("Drag to move it around the minimap.", 0.5, 0.5, 0.5)
     GameTooltip:Show()

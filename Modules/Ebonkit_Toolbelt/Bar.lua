@@ -4,7 +4,7 @@
 -- requests as the Toolbelt menu, so nothing here is protected: the bar can be
 -- shown, hidden and rebuilt in combat.
 
-local ADDON, ns = ...
+local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
@@ -317,8 +317,22 @@ function M.Apply()
     Layout()
 end
 
--- ── Key binding names ────────────────────────────────────────────────────────
-BINDING_HEADER_EBONKIT = "Ebonkit - Toolbelt"
-for _, f in ipairs(FEATURES) do
-    _G["BINDING_NAME_EBONKIT_" .. string.upper(f.key)] = f.label
-end
+-- ── /ebonkit ─────────────────────────────────────────────────────────────────
+ns.Command("bar", function()
+    ns.db.bar.enabled = not ns.db.bar.enabled
+    ns.Changed()
+end)
+ns.Command("lock", function()
+    ns.db.bar.locked = true
+    ns.Changed()
+end)
+ns.Command("unlock", function()
+    ns.db.bar.locked = false
+    ns.Changed()
+end)
+ns.Command("reset", function()
+    ns.db.bar.pos = nil
+    ns.db.bar.scale = 1
+    ns.Changed()
+end)
+ns.Help("bar - show or hide the hotbar | lock, unlock - the hotbar | reset - its position")

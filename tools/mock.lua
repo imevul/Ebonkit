@@ -1,8 +1,13 @@
--- Ebonkit test run outside the game: lua5.1 Ebonkit/tools/mock.lua <AddOns folder> [noresonance]
+-- Ebonkit test run outside the game: lua5.1 Ebonkit/tools/mock.lua <AddOns folder> [noresonance] [stocksheet] [lean]
+-- lean: a short run with settings of version 1.8 and most modules switched off (what is not loaded, the
+-- old Call Board settings carried over). The modules are read from Ebonkit/Modules, where the repository
+-- keeps them; in the game each is a folder of its own next to Ebonkit.
 -- A strict mock of the WoW 3.3.5 API: a frame method that is not listed below is an error, so a
 -- misspelt call fails here instead of in game. It proves nothing about the server.
 local ROOT = arg[1] or "."
 local WITH_RESONANCE = arg[2] ~= "noresonance"
+local LEAN = false
+for i = 2, #arg do if arg[i] == "lean" then LEAN = true end end
 
 bit = { band = function(a, b) local r, m = 0, 1; while a > 0 and b > 0 do if a % 2 == 1 and b % 2 == 1 then r = r + m end; a, b, m = math.floor(a / 2), math.floor(b / 2), m * 2 end; return r end }
 strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
@@ -136,7 +141,22 @@ function SetMapZoom(c, i) MAPZOOM = select(i, GetMapZones(c)); MAPZOOMS = MAPZOO
 function GetMapInfo() return MAPZOOM and MAPFILES[MAPZOOM][1] or nil end
 function GetCurrentMapAreaID() return MAPZOOM and MAPFILES[MAPZOOM][2] or 28 end
 function GetBuildInfo() return "3.3.5", "12340", "Jun 24 2010", 30300 end
-function IsAddOnLoaded(name) return LOADED and LOADED[name] or nil end
+ADDONS = { loaded = {}, disabled = {} }   -- the game's addon list, as far as Ebonkit asks
+local function AddonFolder(name)
+    for _, dir in ipairs({ ROOT .. "/Ebonkit/Modules/" .. name, ROOT .. "/" .. name }) do
+        local f = io.open(dir .. "/" .. name .. ".toc")
+        if f then f:close(); return dir end
+    end
+end
+function IsAddOnLoaded(name) return (LOADED and LOADED[name]) or ADDONS.loaded[name] or nil end
+function GetAddOnInfo(name)
+    if not AddonFolder(name) then return nil, nil, nil, nil, nil, "MISSING" end
+    if ADDONS.disabled[name] then return name, name, "", nil, nil, "DISABLED" end
+    return name, name, "", 1, 1, nil
+end
+function EnableAddOn(name) ADDONS.disabled[name] = nil end
+RELOADS = 0
+function ReloadUI() RELOADS = RELOADS + 1 end
 function GetPlayerMapPosition() return MAPPOS[1], MAPPOS[2] end
 WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent); WorldMapFrame:Hide()
 WorldMapButton = CreateFrame("Button", "WorldMapButton", WorldMapFrame); WorldMapButton:SetSize(1000, 600)
@@ -144,7 +164,7 @@ SHIFT = false
 function IsShiftKeyDown() return SHIFT end
 function EbonholdGetPlayerPosition() return -9000 + MAPPOS[1] * 1000, MAPPOS[2] * 1000, 56.9, 1.2 end
 function GetAddOnMetadata(addon, field)
-    for line in io.lines(addon .. "/" .. addon .. ".toc") do
+    for line in io.lines(ROOT .. "/" .. addon .. "/" .. addon .. ".toc") do
         local value = line:match("^## " .. field .. ":%s*(.-)%s*$")
         if value then return value end
     end
@@ -214,8 +234,34 @@ function hooksecurefunc(a, b, c)
 end
 PLAYED = 0
 function PlaySound() PLAYED = PLAYED + 1 end
-function InterfaceOptions_AddCategory(p) assert(p.name, "options panel without a name") end
-function InterfaceOptionsFrame_OpenToCategory() end
+-- the list of addon panels, kept as FrameXML keeps it: a panel with a parent goes after the last child of that parent
+INTERFACEOPTIONS_ADDONCATEGORIES = {}
+function InterfaceAddOnsList_Update() end
+function InterfaceOptions_AddCategory(p)
+    assert(p.name, "options panel without a name")
+    local list = INTERFACEOPTIONS_ADDONCATEGORIES
+    -- (a mock frame keeps its parent frame in the same field: only a name is the options' parent)
+    if type(p.parent) == "string" then
+        for i = 1, #list do
+            if list[i].name == p.parent then
+                if not list[i].hasChildren then
+                    p.hidden = true; list[i].hasChildren = true; list[i].collapsed = true
+                    table.insert(list, i + 1, p)
+                    return
+                end
+                p.hidden = list[i].collapsed
+                local j = i + 1
+                while list[j] and list[j].parent == p.parent do j = j + 1 end
+                table.insert(list, j, p)
+                return
+            end
+        end
+        error("options panel under a parent that is not listed: " .. tostring(p.parent))
+    end
+    table.insert(list, p)
+end
+OPENED = nil
+function InterfaceOptionsFrame_OpenToCategory(p) assert(type(p) == "table" and p.name, "OpenToCategory: not a panel"); OPENED = p end
 function InCombatLockdown() return false end
 function UnitAffectingCombat() return false end
 function UnitIsDeadOrGhost() return false end
@@ -228,7 +274,9 @@ function GetRepairAllCost() return 0, false end
 function CanMerchantRepair() return false end
 function CanGuildBankRepair() return false end
 function GetInventoryItemDurability() return 100, 100 end
-function GetNumQuestLogEntries() return 0 end
+QUESTLOG = {}   -- { title, complete }
+function GetNumQuestLogEntries() return #QUESTLOG end
+function GetQuestLogTitle(i) local q = QUESTLOG[i]; return q[1], 80, nil, 0, nil, nil, q[2] and 1 or nil end
 function ShowUIPanel(f) f:Show() end
 function FauxScrollFrame_Update(f, n, shown) f.count = n end
 function FauxScrollFrame_GetOffset(f) return f.offset or 0 end
@@ -342,13 +390,47 @@ ProjectEbonhold = {
     end },
     IsLegacyRealm = function() return false end,
 }
+-- The Call Board: the contracts are in BOARD.quests; BOARD.answer(op, id) is the server (set by the tests).
+BOARD = { listeners = {}, sent = {}, requests = 0 }
+ProjectEbonhold.Callboard = {
+    STATE = { AVAILABLE = 0, ACCEPTED = 1, COMPLETE = 2, EXHAUSTED = 3 },
+    OnChanged = function(fn) table.insert(BOARD.listeners, fn) end,
+    Request = function() BOARD.requests = BOARD.requests + 1; if BOARD.push then BOARD.push() end end,
+    Accept = function(id) BOARD.sent[#BOARD.sent + 1] = { "accept", id, GetTime() }; if BOARD.answer then BOARD.answer("accept", id) end end,
+    Claim = function(id) BOARD.sent[#BOARD.sent + 1] = { "claim", id, GetTime() }; if BOARD.answer then BOARD.answer("claim", id) end end,
+}
 utils = { AddShiftHint = function() end }
 
 -- ── Load ─────────────────────────────────────────────────────────────────────
-local function LoadAddon(name, files)
+local function LoadAddon(name, files, dir)
     local ns = {}
-    for _, f in ipairs(files) do assert(loadfile(ROOT .. "/" .. name .. "/" .. f))(name, ns) end
+    for _, f in ipairs(files) do assert(loadfile((dir or (ROOT .. "/" .. name)) .. "/" .. f))(name, ns) end
     return ns
+end
+local function TocFiles(path)
+    local files, lod = {}, false
+    for line in io.lines(path) do
+        if line:match("%.lua%s*$") then files[#files + 1] = strtrim(line) end
+        if line:match("^## LoadOnDemand:%s*1") then lod = true end
+    end
+    return files, lod
+end
+-- As the game loads an addon on demand: its files in the order of its .toc, then ADDON_LOADED.
+function LoadAddOn(name)
+    local dir = AddonFolder(name)
+    if not dir then return nil, "MISSING" end
+    if ADDONS.disabled[name] then return nil, "DISABLED" end
+    if ADDONS.loaded[name] then return 1 end
+    local files, lod = TocFiles(dir .. "/" .. name .. ".toc")
+    assert(lod, name .. " is not load-on-demand: the game would load it whatever its switch says")
+    local version
+    for line in io.lines(dir .. "/" .. name .. ".toc") do version = version or line:match("^## Version:%s*(.-)%s*$") end
+    assert(version == GetAddOnMetadata("Ebonkit", "Version"), name .. " has version " .. tostring(version) .. ", not Ebonkit's")
+    assert(Ebonkit, name .. " loaded before Ebonkit")
+    LoadAddon(name, files, dir)
+    ADDONS.loaded[name] = true
+    Fire("ADDON_LOADED", name)
+    return 1
 end
 local reso
 if WITH_RESONANCE then
@@ -356,19 +438,76 @@ if WITH_RESONANCE then
     for id, d in pairs(reso.DATA) do ProjectEbonhold.PerkDatabase[id] = { maxStack = d.n, quality = d.q } end
     assert(type(Resonance) == "table" and Resonance.BuildTotal, "Resonance did not publish its handle")
 end
-local toc = {}
-for line in io.lines(ROOT .. "/Ebonkit/Ebonkit.toc") do
-    if line:match("%.lua%s*$") then toc[#toc + 1] = strtrim(line) end
+if LEAN then
+    -- an account that ran version 1.8: one contract with a name, turn-in off; then most modules switched off,
+    -- one of them switched off in the game's AddOns list, on this character
+    EbonkitDB = { board = { turnIn = false, take = true, questName = "The Whole Board", verbose = false },
+        modules = { Toolbelt = false, Scores = false, Ashes = false, Frostveil = false } }
+    ADDONS.disabled.Ebonkit_Advisor = true
 end
-local ns = LoadAddon("Ebonkit", toc)
+local ns = LoadAddon("Ebonkit", (TocFiles(ROOT .. "/Ebonkit/Ebonkit.toc")))
 Fire("ADDON_LOADED", "Ebonkit"); Fire("ADDON_LOADED", "Resonance")
 Fire("PLAYER_LOGIN")
+local function eq(a, b, what) assert(a == b, (what or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a)) end
+local function near(a, b, what) assert(math.abs(a - b) < 0.51, (what or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a)) end
+local function PageNames()
+    local names = {}
+    for _, p in ipairs(INTERFACEOPTIONS_ADDONCATEGORIES) do names[#names + 1] = p.name end
+    return table.concat(names, " > ")
+end
+
+-- ── 0. Modules ───────────────────────────────────────────────────────────────
+print("== modules")
+if LEAN then
+    eq(PageNames(), "Ebonkit > Repair > Callboard > Modules", "pages of what is loaded")
+    for _, key in ipairs({ "Toolbelt", "Scores", "Advisor", "Ashes", "Frostveil" }) do
+        assert(not IsAddOnLoaded("Ebonkit_" .. key) and not ns.ModuleLoaded(key), key .. " loaded while off")
+    end
+    assert(ns.ModuleLoaded("Repair") and ns.ModuleLoaded("Callboard"))
+    assert(not ns.Frostveil and not ns.Score and not ns.BAR_FEATURES and not EbonkitBar, "code of a module that is off was run")
+    eq(ns.ModuleState(ns.moduleByKey.Repair), "on"); eq(ns.ModuleState(ns.moduleByKey.Ashes), "off")
+    eq(ns.ModuleState(ns.moduleByKey.Advisor), "disabled")
+    assert(chat[#chat]:find("Advisor module is switched off in the game's AddOns list", 1, true), chat[#chat])
+    -- the settings of 1.8, carried over
+    local q = ns.db.board.quests
+    eq(q.whole.take, true); eq(q.whole.turnIn, false, "turn-in was off"); eq(q.door.take, false); eq(q.life.turnIn, false)
+    eq(ns.db.board.questName, nil); eq(ns.db.board.turnIn, nil); eq(ns.db.board.verbose, false)
+    -- keys and commands of modules that are off say so, and nothing breaks
+    local lines = #chat
+    Ebonkit.Use("bank"); Ebonkit.ToggleAshes(); Ebonkit.ToggleFrostveil(); Ebonkit.ToggleOffering()
+    eq(#chat, lines + 4); assert(chat[#chat]:find("the Advisor module is off", 1, true), chat[#chat])
+    for _, cmd in ipairs({ "score", "seen bob", "bar", "arrow scale 1", "frostveil status", "toast test", "ashes", "offering" }) do
+        lines = #chat; SlashCmdList.EBONKIT(cmd); eq(#chat, lines + 1, cmd); assert(chat[#chat]:find("module, which is off", 1, true), chat[#chat])
+    end
+    eq(BINDING_NAME_EBONKIT_BANK, "Bank"); eq(BINDING_NAME_EBONKIT_FROSTVEIL, "Frostveil Gifts and Presents")
+    lines = #chat; SlashCmdList.EBONKIT("status"); assert(#chat > lines, "status of a loaded module"); SlashCmdList.EBONKIT("help")
+    -- the switches: nothing is loaded or unloaded before the reload
+    ns.SetModule("Ashes", true); eq(ns.ModuleState(ns.moduleByKey.Ashes), "starts"); assert(ns.ModulesChanged()); assert(not IsAddOnLoaded("Ebonkit_Ashes"))
+    ns.SetModule("Ashes", false); eq(ns.ModuleState(ns.moduleByKey.Ashes), "off"); assert(not ns.ModulesChanged())
+    ns.SetModule("Repair", false); eq(ns.ModuleState(ns.moduleByKey.Repair), "stops"); ns.SetModule("Repair", true); eq(ns.ModuleState(ns.moduleByKey.Repair), "on")
+    -- switching on a module the game's list had off puts it back on that list
+    ns.SetModule("Advisor", true); eq(ADDONS.disabled.Ebonkit_Advisor, nil); eq(ns.ModuleState(ns.moduleByKey.Advisor), "starts")
+    -- the Modules page: a box for each module, the reload button
+    SlashCmdList.EBONKIT("modules"); eq(OPENED and OPENED.name, "Modules"); eq(OPENED.hidden, false, "unfolded")
+    OPENED:Show(); OPENED:Fire("OnShow")
+    local boxes, buttons = 0, 0
+    for _, f in ipairs(frames) do
+        if f.parent == OPENED and f.kind == "CheckButton" then boxes = boxes + 1 end
+        if f.parent == OPENED and f.kind == "Button" then buttons = buttons + 1; f:Fire("OnClick") end
+    end
+    eq(boxes, #ns.MODULES, "a box for each module"); eq(buttons, 1); eq(RELOADS, 1, "the reload button")
+    ns.db.modules.Advisor = true
+    for i = 1, 30 do Tick(0.5) end
+    print("MOCK RUN OK (lean)")
+    return
+end
+eq(PageNames(), "Ebonkit > Repair > Callboard > Toolbelt > Scores > Advisor > Frostveil Gifts > Modules", "pages in order")
+for _, m in ipairs(ns.MODULES) do eq(ns.ModuleState(m), "on", m.key) end
+assert(not ns.ModulesChanged())
 assert(ns.db.frostveil.channel == true, "the realm-wide channel is on by default")
 ns.db.frostveil.channel = false   -- off for the tests below, until the channel's own
 Fire("PLAYER_ENTERING_WORLD")
 assert(ns.db and ns.db.score and ns.db.ashes and ns.db.offering, "defaults not applied")
-local function eq(a, b, what) assert(a == b, (what or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a)) end
-local function near(a, b, what) assert(math.abs(a - b) < 0.51, (what or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a)) end
 
 -- ── 1. Gear score ────────────────────────────────────────────────────────────
 print("== gear score (" .. (WITH_RESONANCE and "with" or "without") .. " Resonance)")
@@ -1172,8 +1311,106 @@ do
 end
 
 -- ── 6. Options and the rest ──────────────────────────────────────────────────
+-- ── 5c. Call Board contracts ─────────────────────────────────────────────────
+print("== call board")
+do
+    local STATE = ProjectEbonhold.Callboard.STATE
+    local db = ns.db.board
+    eq(db.quests.whole.take, true); eq(db.quests.whole.turnIn, true); eq(db.quests.everything.take, false); eq(db.quests.life.turnIn, false)
+    local function quest(id, title, state, cost) return { questId = id, title = title, state = state, cost = cost or 0, done = 0, max = 1 } end
+    local function push()
+        ProjectEbonhold.Callboard.board = { quests = BOARD.quests }
+        for _, fn in ipairs(BOARD.listeners) do fn("board", ProjectEbonhold.Callboard.board) end
+    end
+    local function byId(id) for _, q in ipairs(BOARD.quests) do if q.questId == id then return q end end end
+    local refuse = {}
+    -- the server: answers, then sends a fresh board after what it accepted
+    BOARD.answer = function(op, id)
+        local q, r = byId(id), { op = op, ok = not refuse[id], questId = id, reason = refuse[id] }
+        if r.ok then q.state = (op == "claim") and STATE.EXHAUSTED or STATE.ACCEPTED end
+        for _, fn in ipairs(BOARD.listeners) do fn("result", r) end
+        if r.ok then push() end
+    end
+    local function sent() local t = {}; for _, x in ipairs(BOARD.sent) do t[#t + 1] = x[1] .. " " .. x[2] end; return table.concat(t, ", ") end
+    local function run(seconds) for i = 1, seconds * 4 do Tick(0.25) end end
+
+    -- the tiers of The Whole Board share its title; a coloured title and a missing comma are the same contract
+    BOARD.quests = {
+        quest(1, "The Whole Board", STATE.COMPLETE), quest(2, "The Whole Board", STATE.AVAILABLE),
+        quest(3, "|cffffd100One More Door|r", STATE.AVAILABLE), quest(4, "Everything, Given Up", STATE.COMPLETE),
+        quest(5, "A Life Lived Through", STATE.AVAILABLE), quest(6, "Hold Wintergrasp", STATE.COMPLETE),
+        quest(7, "One More Door", STATE.EXHAUSTED),
+    }
+    db.quests.door.take = true; db.quests.life.take = true; db.quests.life.turnIn = true
+    local lines = #chat
+    push(); run(1); eq(sent(), "claim 1", "the turn-in first")
+    run(12); eq(sent(), "claim 1, accept 2, accept 3, accept 5", "then the pick-ups, one after the other")
+    for i = 2, #BOARD.sent do assert(BOARD.sent[i][3] - BOARD.sent[i - 1][3] >= 2, "two requests less than two seconds apart") end
+    eq(byId(4).state, STATE.COMPLETE, "a contract whose switches are off is left alone"); eq(byId(6).state, STATE.COMPLETE, "so is one the module does not know")
+    eq(#chat, lines + 4, "a line for each"); assert(chat[#chat]:find("picked up A Life Lived Through", 1, true), chat[#chat])
+    push(); run(5); eq(#BOARD.sent, 4, "nothing left to do")
+
+    -- complete now: turned in where the switch is on; one that costs gold never
+    byId(3).state = STATE.COMPLETE; byId(5).state = STATE.COMPLETE; byId(2).state = STATE.COMPLETE; byId(2).cost = 50000
+    BOARD.sent = {}; push(); run(8); eq(sent(), "claim 5", "door has no turn-in switch, the costly one is left")
+    db.quests.door.turnIn = true; ns.Apply(); push(); run(4); eq(sent(), "claim 5, claim 3")
+
+    -- a refusal holds that request back, the others go on; "far" holds everything back for a while
+    BOARD.quests = { quest(11, "The Whole Board", STATE.AVAILABLE), quest(12, "One More Door", STATE.AVAILABLE), quest(13, "A Life, Lived Through", STATE.AVAILABLE) }
+    refuse[11] = "full"; BOARD.sent = {}; lines = #chat
+    push(); run(8); eq(sent(), "accept 11, accept 12, accept 13"); assert(chat[lines + 1]:find("refused the pick-up of The Whole Board (full)", 1, true), chat[lines + 1])
+    push(); run(8); eq(#BOARD.sent, 3, "not asked again at once")
+    run(120); push(); run(4); eq(#BOARD.sent, 4, "asked again after the wait"); eq(BOARD.sent[4][2], 11)
+    refuse[11] = "far"; ns.Apply(); byId(12).state = STATE.AVAILABLE; BOARD.sent = {}; lines = #chat
+    push(); run(8); eq(sent(), "accept 11", "nothing more after far"); eq(#chat, lines, "far is not worth a line")
+    refuse[11] = nil; run(30); push(); run(8); eq(sent(), "accept 11, accept 11, accept 12")
+
+    -- no answer at all: said once, not sent again and again
+    BOARD.quests = { quest(21, "The Whole Board", STATE.AVAILABLE) }
+    local answer = BOARD.answer; BOARD.answer = nil; BOARD.sent = {}; lines = #chat
+    push(); run(30); eq(sent(), "accept 21"); eq(#chat, lines + 1); assert(chat[#chat]:find("did not answer the pick-up", 1, true), chat[#chat])
+    BOARD.answer = answer
+
+    -- with the portable Call Board the quest log is watched and the board asked for, once for all contracts
+    BOARD.quests = { quest(31, "The Whole Board", STATE.COMPLETE), quest(32, "One More Door", STATE.ACCEPTED) }
+    BOARD.push = push; BOARD.sent = {}; BOARD.requests = 0; ns.Apply()
+    QUESTLOG = { { "The Whole Board", true }, { "One More Door", false }, { "Everything, Given Up", true } }
+    run(20); eq(BOARD.requests, 0, "no portable board: the board is not asked for")
+    ProjectEbonhold.ToolbeltService = { GetState = function() return { received = true, owned = { callboard = true }, waystones = {}, loot = { on = false } } end }
+    run(20); eq(BOARD.requests, 1, "asked once"); eq(sent(), "claim 31")
+    QUESTLOG = { { "One More Door", false } }; run(20); eq(BOARD.requests, 2, "the quest left the log: asked again"); eq(#BOARD.sent, 1)
+    run(60); eq(BOARD.requests, 2, "nothing changed: not asked for a while")
+    db.quests.whole.take = false; db.quests.whole.turnIn = false; db.quests.door.take = false; db.quests.door.turnIn = false
+    db.quests.life.take = false; db.quests.life.turnIn = false; ns.Apply()
+    QUESTLOG = {}; run(700); eq(BOARD.requests, 2, "every switch off: the server is left alone")
+    ProjectEbonhold.ToolbeltService = nil; BOARD.push = nil
+    db.quests.whole.take = true; db.quests.whole.turnIn = true
+    SlashCmdList.EBONKIT("status")
+end
+
+-- ── 6. Options and the rest ──────────────────────────────────────────────────
 print("== options")
-EbonkitOptionsPanel2:Show(); EbonkitOptionsPanel2:Fire("OnShow"); EbonkitOptionsPanel:Show(); EbonkitOptionsPanel:Fire("OnShow")
+for _, p in ipairs(INTERFACEOPTIONS_ADDONCATEGORIES) do p:Show(); p:Fire("OnShow") end
+do
+    -- the Call Board page: a row of two boxes for each contract, written to its settings
+    local boxes = {}
+    for _, f in ipairs(frames) do if f.parent == EbonkitOptionsCallboard and f.kind == "CheckButton" then boxes[#boxes + 1] = f end end
+    eq(#boxes, 1 + 2 * #ns.BOARD_QUESTS, "chat messages, then take and turn in for each contract")
+    local q = ns.db.board.quests
+    eq(boxes[1]:GetChecked(), ns.db.board.verbose and 1 or nil)
+    eq(boxes[2]:GetChecked(), 1, "The Whole Board, take"); eq(boxes[4]:GetChecked(), nil, "Everything, Given Up, take")
+    boxes[5]:SetChecked(true); boxes[5]:Fire("OnClick"); eq(q.everything.turnIn, true); eq(q.everything.take, false)
+    boxes[8]:SetChecked(true); boxes[8]:Fire("OnClick"); eq(q.life.take, true)
+    boxes[5]:SetChecked(false); boxes[5]:Fire("OnClick"); boxes[8]:SetChecked(false); boxes[8]:Fire("OnClick"); eq(q.everything.turnIn, false); eq(q.life.take, false)
+    -- the Modules page: a switch is kept, and said to wait for the reload
+    local repair
+    for _, f in ipairs(frames) do if f.parent == EbonkitOptionsModules and f.kind == "CheckButton" and not repair then repair = f end end
+    eq(repair:GetChecked(), 1); repair:SetChecked(false); repair:Fire("OnClick")
+    eq(ns.db.modules.Repair, false); eq(ns.ModuleState(ns.moduleByKey.Repair), "stops"); assert(ns.ModulesChanged()); assert(IsAddOnLoaded("Ebonkit_Repair"))
+    repair:SetChecked(true); repair:Fire("OnClick"); eq(ns.db.modules.Repair, true); assert(not ns.ModulesChanged())
+    SlashCmdList.EBONKIT("modules"); eq(OPENED, EbonkitOptionsModules); eq(EbonkitOptionsRepair.hidden, false, "unfolded")
+    SlashCmdList.EBONKIT("nonsense"); eq(OPENED, EbonkitOptionsPanel, "anything else opens the first page")
+end
 local clicked = 0
 for _, f in ipairs(frames) do
     if type(f.name) == "string" and f.name:match("^EbonkitOption%d+$") then
@@ -1183,6 +1420,8 @@ for _, f in ipairs(frames) do
     end
 end
 print("controls exercised: " .. clicked)
+eq(RELOADS, 1, "the reload button of the Modules page")
+for _, m in ipairs(ns.MODULES) do eq(ns.db.modules[m.key], true, m.key .. " after two clicks") end
 for _, cmd in ipairs({ "help", "status", "lock", "unlock", "bar", "bar", "reset", "ashes", "ashes", "score", "" }) do SlashCmdList.EBONKIT(cmd) end
 for i = 1, 20 do Tick(0.5) end
 print("MOCK RUN OK")

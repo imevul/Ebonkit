@@ -150,9 +150,17 @@ end
 -- Takes a place somebody else gave. Returns true when it is a gift not known here yet.
 -- A place in the very corner of its map is no find: the other addon's players pass such entries
 -- around, one per zone (seen 2026-12-24: 45 of 118 places were at 1.0, 1.0, without a height).
+-- Whole numbers in the upper left corner are none either: that addon's versions up to 1.3.1 made
+-- them out of "part 1/2 of a list", and Ebonkits that took them then still tell of them (seen
+-- 2026-12-30: 43 places at 1 or 2 or 3, 2 or 3). None of those has a height: a place with one
+-- was measured where a character stood.
 local function Junk(place)
-    return place.x ~= nil and place.y ~= nil and place.x < 1.5 and place.y < 1.5
+    local x, y = place.x, place.y
+    if x == nil or y == nil then return false end
+    if x < 1.5 and y < 1.5 then return true end
+    return not place.wz and x % 1 == 0 and y % 1 == 0 and x >= 1 and x <= y and y <= 10
 end
+M.Junk = Junk
 
 -- Places the player discarded: not taken again when somebody tells of them.
 local IGNORED_LIMIT = 1000
@@ -1899,7 +1907,7 @@ function M.Init()
     if type(db.known) ~= "table" then db.known = {} end
     if not EMPTY[db.filter] then db.filter = "all" end
     db.announce, db.chars = nil, nil   -- settings of 1.3.0's first draft
-    M.ClearFinder(true)                -- 1.7.0 took the other addon's corner entries
+    M.ClearFinder(true)                -- up to 1.10.0 the other addon's corner entries were taken
     -- up to 1.9.0 one player's word was enough for a place of the other addon: that player is its first name
     for _, place in ipairs(db.known) do
         if place.finder and type(place.by) ~= "table" then place.by = { place.from } end

@@ -1130,7 +1130,12 @@ do
         eq(SENT[#SENT][2]:match("^E~(%d+)~"), "2")
         -- corner entries taken by 1.7.0 go at login, the rest on request
         table.insert(db.known, { z = "Tanaris", s = "", x = 1, y = 1, m = 162, finder = true, from = "Old" }); table.insert(db.presents, { z = "Tanaris", s = "", x = 1, y = 1, n = 0, k = 1, finder = true })
-        eq(F.ClearFinder(true), 2); eq(#db.known, 4); eq(#db.presents, 1)
+        -- "part 2/3 of a list" that an Ebonkit took as a place and tells of: gone too, and not taken again
+        table.insert(db.known, { z = "Tanaris", s = "", x = 2, y = 3, m = 162, wx = -7000, wy = -3000, from = "Relay" }); table.insert(db.presents, { z = "Tanaris", s = "", x = 1, y = 2, wx = -7000, wy = -2900, n = 0, k = 2, from = "Relay" })
+        eq(F.ClearFinder(true), 4); eq(#db.known, 4); eq(#db.presents, 1)
+        Fire("CHAT_MSG_ADDON", "EbonkitFV1", "F^162~2~3~-7000~-3000~~Tanaris~", "PARTY", "Mate"); Fire("CHAT_MSG_ADDON", "EbonkitFV1", "S^162~1~2~-7000~-2900~~Tanaris~~2", "PARTY", "Mate")
+        eq(#db.known, 4, "a list part taken as a gift"); eq(#db.presents, 1, "a list part taken as a spot")
+        assert(not F.Junk({ x = 2, y = 3, wz = 40 }) and not F.Junk({ x = 2.5, y = 3 }) and not F.Junk({ x = 3, y = 2 }) and not F.Junk({ wx = 1, wy = 2 }), "a real place is junk")
         lines = #chat; SlashCmdList.EBONKIT("finder clear"); eq(#db.known, 1, "Ebonkit's own went too"); eq(#db.presents, 0); assert(chat[#chat]:find("forgot 4 place", 1, true), chat[#chat])
         finder("FV1;Westfall;Gift;57.60;53.60;33", "Moo"); eq(#db.known, 2)
         -- off: nothing taken, and the channel Ebonkit joined is left

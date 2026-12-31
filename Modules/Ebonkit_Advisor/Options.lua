@@ -30,3 +30,11 @@ page:Button("Reset its position", COL[2], -112, 150, function()
     O.Changed()
 end)
 page:Note("The advisor only reads what the server already sent to its own interface. It never offers, takes a contract or accepts death for you. A key can be bound to it under Key Bindings.", -152)
+
+-- ── Every character ──────────────────────────────────────────────────────────
+page:Header("Every character", -200)
+page:Check("Warn before a prestige", COL[1], -218,
+    function() return ns.db.alts.warn end,
+    function(v) ns.db.alts.warn = v end,
+    "A notice under the prestige dialog when a character still holds Soul Ashes or Shards that are not banked, or when the contract \"Everything, Given Up\" is not in your quest log.")
+page:Note("Ebonkit remembers the Soul Ashes and Shards each character's run has not banked, as they were when you last played it. /ebonkit alts lists them, and so does the advisor's tooltip. A prestige clears them on every character: the list follows.", -250)

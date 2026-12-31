@@ -278,9 +278,12 @@ function GetRepairAllCost() return 0, false end
 function CanMerchantRepair() return false end
 function CanGuildBankRepair() return false end
 function GetInventoryItemDurability() return 100, 100 end
-QUESTLOG = {}   -- { title, complete }
+QUESTLOG = {}   -- { title, complete, quest id }
 function GetNumQuestLogEntries() return #QUESTLOG end
-function GetQuestLogTitle(i) local q = QUESTLOG[i]; return q[1], 80, nil, 0, nil, nil, q[2] and 1 or nil end
+function GetQuestLogTitle(i) local q = QUESTLOG[i]; return q[1], 80, nil, 0, nil, nil, q[2] and 1 or nil, nil, q[3] end
+INSTANCE = nil   -- { name, "party" | "raid" } while the character is in one
+function IsInInstance() if INSTANCE then return 1, INSTANCE[2] end; return nil, "none" end
+function GetInstanceInfo() return INSTANCE and INSTANCE[1] or ZONE, INSTANCE and INSTANCE[2] or "none" end
 function ShowUIPanel(f) f:Show() end
 function FauxScrollFrame_Update(f, n, shown) f.count = n end
 function FauxScrollFrame_GetOffset(f) return f.offset or 0 end
@@ -398,6 +401,7 @@ ProjectEbonhold = {
 BOARD = { listeners = {}, sent = {}, requests = 0 }
 ProjectEbonhold.Callboard = {
     STATE = { AVAILABLE = 0, ACCEPTED = 1, COMPLETE = 2, EXHAUSTED = 3 },
+    CATEGORY = { DUNGEON = 1, RAID = 2, OPEN_WORLD = 3, PROFESSION = 4, CHALLENGE = 5, OTHER = 6, TORMENT = 7, FROSTVEIL = 8 },
     OnChanged = function(fn) table.insert(BOARD.listeners, fn) end,
     Request = function() BOARD.requests = BOARD.requests + 1; if BOARD.push then BOARD.push() end end,
     Accept = function(id) BOARD.sent[#BOARD.sent + 1] = { "accept", id, GetTime() }; if BOARD.answer then BOARD.answer("accept", id) end end,
@@ -783,6 +787,112 @@ Ebonkit.ToggleOffering(); Tick(0.6); assert(panel:IsShown())
 ns.db.offering.hideInCombat = true; InCombatLockdown = function() return true end; Fire("PLAYER_REGEN_DISABLED"); Tick(0.6); assert(not panel:IsShown())
 InCombatLockdown = function() return false end; Fire("PLAYER_REGEN_ENABLED"); Tick(0.6); assert(panel:IsShown())
 panel:Fire("OnDragStart"); panel:Fire("OnDragStop"); assert(ns.db.offering.pos)
+
+-- ── 5a. Every character's run, and the warning before a prestige ─────────────
+print("== characters and the prestige warning")
+do
+    local db = ns.db.alts
+    local realm = GetRealmName()
+    local saved = UNITS.player
+    UNITS.player = UNITS.player or { name = "Tester", player = true }
+    local me = UnitName("player")
+    local function run(seconds) for i = 1, seconds * 4 do Tick(0.25) end end
+    local function plain(text) return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub(" ?|T.-|t", "")) end
+    eq(db.warn, true, "the warning is on at first")
+
+    -- the run of the character logged in is written down, and follows the server
+    RUN = { soulPoints = 500, soulShards = 7 }; run(3)
+    local chars = db.chars[realm]
+    eq(chars[me].ashes, 500); eq(chars[me].shards, 7); eq(chars[me].class, "WARRIOR"); eq(chars[me].level, 80)
+    RUN = {}; run(3); eq(chars[me].ashes, 500, "no run data: what was seen stays")
+    RUN = { soulPoints = 0, soulShards = 0 }; run(3); eq(chars[me].ashes, 0)
+    chars.Altone = { ashes = 123456, shards = 40, class = "MAGE", level = 80, at = time() - 3 * 86400 }
+    chars.Alttwo = { ashes = 0, shards = 12, class = "PRIEST", level = 34, at = time() - 7200 }
+    chars.Empty = { ashes = 0, shards = 0, class = "ROGUE", level = 1, at = time() }
+    db.chars["Another realm"] = { Far = { ashes = 99, shards = 9 } }
+    local lines = #chat
+    SlashCmdList.EBONKIT("alts"); eq(#chat, lines + 7, "a heading, four characters, the sum, the hint")
+    assert(plain(chat[lines + 2]):find("Altone (80)  123,456  40  seen 3d ago", 1, true), chat[lines + 2])
+    assert(plain(chat[lines + 3]):find("Alttwo (34)  0  12  seen 2h ago", 1, true), chat[lines + 3])
+    assert(plain(chat[lines + 6]):find("together  123,456  52", 1, true), chat[lines + 6])
+    EbonkitOfferingFrame:Fire("OnEnter"); show(GameTooltip, "advisor tooltip, with the other characters")
+    local tip = table.concat(GameTooltip.lines, "\n")
+    assert(tip:find("Not banked on other characters", 1, true) and tip:find("Altone", 1, true) and not tip:find("Empty", 1, true) and not tip:find("Far", 1, true))
+
+    -- the prestige dialog of the server's interface, built after login
+    local dialog = CreateFrame("Frame", "EbonholdPrestigeConfirmFrame", UIParent)
+    dialog:SetSize(540, 440); dialog:Hide()
+    run(3)
+    BOARD.requests = 0; QUESTLOG = {}; ProjectEbonhold.Callboard.board = nil
+    local played = PLAYED
+    dialog:Show()
+    local w = assert(EbonkitPrestigeWarning, "no warning"); assert(w:IsShown(), "warning hidden")
+    eq(w.parent, dialog, "it goes with the dialog"); eq(PLAYED, played + 1, "a sound")
+    local text = plain(w.text:GetText()); print(text)
+    assert(text:find("Altone  123,456  40  seen 3d ago", 1, true) and text:find("Alttwo  0  12", 1, true), "the characters")
+    assert(not text:find("Empty", 1, true) and not text:find(me, 1, true), "a character with nothing to lose is not named")
+    assert(text:find("Everything, Given Up (prestige your account) is not in your quest log", 1, true), "the contract, no board seen")
+    eq(BOARD.requests, 1, "the board is asked for, once")
+    dialog:Hide(); dialog:Show(); eq(BOARD.requests, 1, "not again within seconds"); eq(PLAYED, played + 2)
+
+    -- the board answers: on offer and not taken; then taken; then done for today
+    local STATE = ProjectEbonhold.Callboard.STATE
+    local function board(...)
+        ProjectEbonhold.Callboard.board = { quests = { ... } }
+        for _, fn in ipairs(BOARD.listeners) do fn("board", ProjectEbonhold.Callboard.board) end
+    end
+    board({ questId = 4, title = "Everything, Given Up", state = STATE.EXHAUSTED }, { questId = 5, title = "Everything, Given Up", state = STATE.AVAILABLE })
+    text = plain(w.text:GetText()); assert(text:find("The Call Board offers Everything, Given Up", 1, true), text)
+    board({ questId = 4, title = "Everything, Given Up", state = STATE.EXHAUSTED })
+    text = plain(w.text:GetText()); assert(not text:find("Everything", 1, true) and text:find("Altone", 1, true), "done for today: only the characters")
+    board({ questId = 9, title = "One More Door", state = STATE.AVAILABLE })
+    assert(not plain(w.text:GetText()):find("Everything", 1, true), "a board without the contract")
+    ProjectEbonhold.Callboard.board = nil
+    QUESTLOG = { { "Everything Given Up", false } }; run(3)
+    text = plain(w.text:GetText()); assert(not text:find("Everything", 1, true), "held: the contract is not named")
+    -- this character's own run counts too
+    RUN = { soulPoints = 900, soulShards = 3 }; run(3)
+    text = plain(w.text:GetText()); assert(text:find(me .. "  900  3  this character", 1, true), text)
+    RUN = { soulPoints = 0, soulShards = 0 }; run(3)
+
+    -- nothing to lose: no notice at all; the switch hides it
+    chars.Altone.ashes, chars.Altone.shards, chars.Alttwo.shards = 0, 0, 0; run(3); assert(not w:IsShown(), "nothing to say")
+    chars.Altone.ashes = 123456; run(3); assert(w:IsShown())
+    db.warn = false; ns.Apply(); assert(not w:IsShown(), "switched off")
+    dialog:Hide(); played = PLAYED; dialog:Show(); assert(not w:IsShown()); eq(PLAYED, played, "off: silent")
+    db.warn = true; ns.Apply(); assert(w:IsShown()); dialog:Hide()
+    -- more characters than the notice has room for
+    for i = 1, 10 do chars["Many" .. i] = { ashes = i, shards = 0 } end
+    dialog:Show(); assert(plain(w.text:GetText()):find("... and 3 more", 1, true), w.text:GetText()); dialog:Hide()
+    for i = 1, 10 do chars["Many" .. i] = nil end
+
+    -- a prestige: the count is believed once the server sent it, and a rise clears the others
+    local total, known = 0, false
+    ProjectEbonhold.PrestigeService = { GetTotalPrestiges = function() return total end, IsGateProgressKnown = function() return known end }
+    chars.Alttwo.shards = 12; RUN = { soulPoints = 77, soulShards = 1 }
+    run(3); eq(db.prestiges[realm], nil, "the count the server has not sent is not kept")
+    total = 4; Fire("CHAT_MSG_ADDON", "AAM0x9", "1200\t4;1000;0.5;300;2", "WHISPER", me); run(1)
+    eq(db.prestiges[realm], 4); eq(chars.Altone.ashes, 123456, "the first count clears nothing")
+    Fire("CHAT_MSG_ADDON", "AAM0x9", "1201", "WHISPER", me); run(1); eq(chars.Altone.ashes, 123456, "my own request, echoed")
+    Fire("CHAT_MSG_ADDON", "AAM0x9", "1201\tFAIL,gate", "WHISPER", me); run(1); eq(chars.Altone.ashes, 123456, "a prestige refused")
+    lines = #chat
+    total = 5; Fire("CHAT_MSG_ADDON", "AAM0x9", "1201\tOK,5", "WHISPER", me); Tick(0.4)
+    eq(db.prestiges[realm], 5); eq(chars.Altone.ashes, 0); eq(chars.Altone.shards, 0); eq(chars.Alttwo.shards, 0)
+    eq(chars[me].ashes, 77, "this character follows the server's run data")
+    eq(db.chars["Another realm"].Far.ashes, 99, "another realm is another account")
+    eq(#chat, lines + 1); assert(chat[#chat]:find("2 other characters had not banked", 1, true), chat[#chat])
+    run(5); eq(#chat, lines + 1, "said once")
+    -- one done while Ebonkit was off: seen by the count at the next login
+    chars.Altone.ashes = 50; total = 6; run(3); eq(chars.Altone.ashes, 0); assert(chat[#chat]:find("1 other character had", 1, true), chat[#chat])
+    -- a count that went down (a wiped realm) clears nothing
+    chars.Altone.ashes = 50; total = 2; run(3); eq(chars.Altone.ashes, 50); eq(db.prestiges[realm], 2)
+
+    SlashCmdList.EBONKIT("alts forget altone"); eq(chars.Altone, nil); assert(chat[#chat]:find("Altone is forgotten", 1, true), chat[#chat])
+    SlashCmdList.EBONKIT("alts forget nobody"); assert(chat[#chat]:find("no character \"nobody\"", 1, true), chat[#chat])
+    ProjectEbonhold.PrestigeService = nil; db.chars = {}; db.prestiges = {}
+    RUN = { soulPoints = 0, soulShards = 0 }; QUESTLOG = {}; UNITS.player = saved
+    EbonholdPrestigeConfirmFrame:Hide()
+end
 
 -- ── 5b. Frostveil Gifts and Presents ─────────────────────────────────────────
 print("== Frostveil")
@@ -1434,9 +1544,9 @@ do
     }
     db.quests.door.take = true; db.quests.life.take = true; db.quests.life.turnIn = true
     local lines = #chat
-    push(); run(1); eq(sent(), "claim 1", "the turn-in first")
+    push(); Tick(0.2); eq(sent(), "claim 1", "the turn-in first")
     run(12); eq(sent(), "claim 1, accept 2, accept 3, accept 5", "then the pick-ups, one after the other")
-    for i = 2, #BOARD.sent do assert(BOARD.sent[i][3] - BOARD.sent[i - 1][3] >= 2, "two requests less than two seconds apart") end
+    for i = 2, #BOARD.sent do assert(BOARD.sent[i][3] - BOARD.sent[i - 1][3] >= 0.5, "two requests less than half a second apart") end
     eq(byId(4).state, STATE.COMPLETE, "a contract whose switches are off is left alone"); eq(byId(6).state, STATE.COMPLETE, "so is one the module does not know")
     eq(#chat, lines + 4, "a line for each"); assert(chat[#chat]:find("picked up A Life Lived Through", 1, true), chat[#chat])
     push(); run(5); eq(#BOARD.sent, 4, "nothing left to do")
@@ -1475,6 +1585,114 @@ do
     db.quests.life.take = false; db.quests.life.turnIn = false; ns.Apply()
     QUESTLOG = {}; run(700); eq(BOARD.requests, 2, "every switch off: the server is left alone")
     ProjectEbonhold.ToolbeltService = nil; BOARD.push = nil
+
+    -- ── every contract: turned in, and The Whole Board kept held between the claims ──
+    eq(db.here, false, "off at first"); eq(db.turnInAll, false, "off at first")
+    local function contract(id, title, state, category, objectives, more)
+        local q = quest(id, title, state); q.category = category; q.objectives = objectives or ""; q.payPct = 100
+        for k, v in pairs(more or {}) do q[k] = v end
+        return q
+    end
+    -- the server: a claim of another contract completes The Whole Board that is held; its own claim offers the next
+    local plainAnswer = BOARD.answer
+    local nextWhole
+    BOARD.answer = function(op, id)
+        if op == "claim" then
+            for _, q in ipairs(BOARD.quests) do
+                if q.title == "The Whole Board" then
+                    if q.questId == id then
+                        if nextWhole then table.insert(BOARD.quests, quest(nextWhole, "The Whole Board", STATE.AVAILABLE)); nextWhole = nil end
+                    elseif q.state == STATE.ACCEPTED then
+                        q.state = STATE.COMPLETE
+                    end
+                end
+            end
+        end
+        plainAnswer(op, id)
+    end
+    db.turnInAll = true; ns.Apply()   -- The Whole Board's own switches stay off
+    BOARD.quests = { contract(40, "The Whole Board", STATE.ACCEPTED, 6), contract(41, "Bounty: Kobold", STATE.COMPLETE, 3),
+        contract(42, "Culling: Wolf", STATE.COMPLETE, 3), contract(43, "The Price of Forgetting", STATE.COMPLETE, 6, "", { cost = 5 }),
+        contract(45, "Purge: Boar", STATE.ACCEPTED, 3) }
+    nextWhole = 44; BOARD.sent = {}
+    push(); run(6)
+    eq(sent(), "claim 41, claim 40, accept 44, claim 42, claim 44", "The Whole Board turned in and taken again between the claims")
+    assert(BOARD.sent[#BOARD.sent][3] - BOARD.sent[1][3] < 4, "the chain took " .. (BOARD.sent[#BOARD.sent][3] - BOARD.sent[1][3]) .. " s")
+    eq(byId(43).state, STATE.COMPLETE, "a claim that costs gold is left"); eq(byId(45).state, STATE.ACCEPTED)
+    -- not held while claims are due: taken first
+    BOARD.quests = { contract(51, "Bounty: Kobold", STATE.COMPLETE, 3), contract(50, "The Whole Board", STATE.AVAILABLE, 6) }
+    BOARD.sent = {}; ns.Apply(); push(); run(6); eq(sent(), "accept 50, claim 51, claim 50")
+    -- a claim made by hand at the board: the fresh board that follows is acted on at once
+    BOARD.quests = { contract(52, "The Whole Board", STATE.ACCEPTED, 6), contract(53, "Bounty: Kobold", STATE.COMPLETE, 3) }
+    db.turnInAll = false; db.quests.whole.turnIn = true; db.quests.whole.take = true; ns.Apply()
+    BOARD.sent = {}; push(); run(3); eq(sent(), "", "only The Whole Board is switched on: the bounty is the player's")
+    nextWhole = 54; local t0 = now; BOARD.answer("claim", 53); run(3)
+    eq(sent(), "claim 52, accept 54"); assert(BOARD.sent[1][3] - t0 < 0.5 and BOARD.sent[2][3] - t0 < 1.5, "The Whole Board followed late")
+    db.quests.whole.turnIn = false; db.quests.whole.take = false
+
+    -- a contract completed in the world: claimed from the board in hand when the quest log says so, without asking
+    ProjectEbonhold.ToolbeltService = { GetState = function() return { received = true, owned = { callboard = true }, waystones = {}, loot = { on = false } } end }
+    db.turnInAll = true; ns.Apply()
+    BOARD.quests = { contract(60, "Bounty: Kobold", STATE.ACCEPTED, 3), contract(61, "Culling: Wolf", STATE.ACCEPTED, 3) }
+    QUESTLOG = { { "Bounty: Kobold", false, 60 }, { "Culling: Wolf", false, 61 }, { "Some other quest", true, 999 } }
+    BOARD.sent = {}; push(); run(8); eq(sent(), "", "nothing complete yet")
+    local asked = BOARD.requests
+    QUESTLOG[1][2] = true; Fire("QUEST_LOG_UPDATE"); t0 = now; run(1)
+    eq(sent(), "claim 60"); assert(BOARD.sent[1][3] - t0 <= 0.5, "claimed " .. (BOARD.sent[1][3] - t0) .. " s after the quest log changed")
+    eq(BOARD.requests, asked, "the board in hand was enough")
+    QUESTLOG = { { "Culling: Wolf", false, 61 } }; Fire("QUEST_LOG_UPDATE"); run(3); eq(#BOARD.sent, 1, "progress alone does nothing")
+    -- in combat nothing is sent; when the fight is over it is
+    QUESTLOG[1][2] = true; local combat = true; local wasBusy = InCombatLockdown; InCombatLockdown = function() return combat end
+    Fire("QUEST_LOG_UPDATE"); run(3); eq(#BOARD.sent, 1, "not in combat")
+    combat = false; Fire("PLAYER_REGEN_ENABLED"); run(2); eq(sent(), "claim 60, claim 61", "after the fight"); InCombatLockdown = wasBusy
+    db.turnInAll = false; QUESTLOG = {}
+
+    -- ── what is for here ─────────────────────────────────────────────────────
+    local AREA = 28; local realArea = GetCurrentMapAreaID; GetCurrentMapAreaID = function() return AREA end   -- the map id is the area + 1
+    ZONE = "Dun Morogh"; db.here = true; ns.Apply()
+    BOARD.quests = {
+        contract(70, "Bounty: Trogg", STATE.AVAILABLE, 3, "Hunt down 6 Troggs in Dun Morogh.", { poiArea = 27 }),
+        contract(71, "Bounty: Kobold", STATE.AVAILABLE, 3, "Hunt down 6 Kobolds in Elwynn Forest.", { poiArea = 30 }),
+        contract(72, "Gnomeregan", STATE.AVAILABLE, 1, "Slay Mekgineer Thermaplugg in Gnomeregan.", { poiArea = 27 }),
+        contract(73, "Culling: Boar", STATE.AVAILABLE, 3, "Cull 12 Boars in Dun Morogh.", { poiArea = 27, payPct = 0 }),
+        contract(74, "Special Event: The Snowman King", STATE.AVAILABLE, 9, "Slay The Snowman King in Dun Morogh.", { poiArea = 0 }),
+        contract(75, "Special Event: Tormented Metzen", STATE.AVAILABLE, 9, "Slay Tormented Metzen in the Storm Peaks.", { poiArea = 0 }),
+        contract(76, "One More Door", STATE.AVAILABLE, 6, "Complete 2 Dungeon Finder runs.", { poiArea = 0 }),
+        contract(77, "Purge: Ghoul", STATE.EXHAUSTED, 3, "Purge 8 Ghouls in Dun Morogh.", { poiArea = 27 }),
+    }
+    BOARD.sent = {}; push(); run(5)
+    eq(sent(), "accept 70, accept 74", "the zone's contracts: not the dungeon at its door, not one that pays nothing, not another zone's")
+    -- another zone: the board in hand is young, so it answers without a request
+    asked = BOARD.requests; AREA = 31; ZONE = "Elwynn Forest"; Fire("ZONE_CHANGED_NEW_AREA"); run(3)
+    eq(sent(), "accept 70, accept 74, accept 71"); eq(BOARD.requests, asked, "a young board is not asked for again")
+    AREA = 999; ZONE = "The Storm Peaks"; WorldMapFrame:Show(); Fire("ZONE_CHANGED_NEW_AREA"); run(3); WorldMapFrame:Hide()
+    eq(BOARD.sent[#BOARD.sent][2], 75, "the world map is open: the zone by its name")
+    run(70); Fire("ZONE_CHANGED_NEW_AREA"); run(2); eq(BOARD.requests, asked + 1, "an old board is asked for again")
+    -- given up by the player: not taken a second time
+    AREA = 28; ZONE = "Dun Morogh"; byId(70).state = STATE.AVAILABLE; BOARD.sent = {}; push(); run(4); eq(sent(), "", "abandoned: left alone")
+
+    -- in a dungeon: its contracts, and its Torment contracts up to the Torment of the run (II here)
+    INSTANCE = { "Hellfire Ramparts", "party" }; ZONE = "Hellfire Ramparts"; ns.Apply()
+    BOARD.quests = {
+        contract(80, "Hellfire Citadel: Ramparts", STATE.AVAILABLE, 1, "Slay Omor the Unscarred in Hellfire Citadel: Ramparts.", { poiArea = 465 }),
+        contract(81, "Hellfire Citadel: The Blood Furnace", STATE.AVAILABLE, 1, "Slay Keli'dan the Breaker in Hellfire Citadel: The Blood Furnace.", { poiArea = 465 }),
+        contract(82, "Hellfire Citadel: Ramparts in Torment I", STATE.AVAILABLE, 7, "Clear Hellfire Citadel: Ramparts at level 80 in Torment I or higher.", { poiArea = 465 }),
+        contract(83, "Hellfire Citadel: Ramparts in Torment III", STATE.AVAILABLE, 7, "Clear Hellfire Citadel: Ramparts at level 80 in Torment III or higher.", { poiArea = 465 }),
+        contract(84, "Bounty: Fel Orc", STATE.AVAILABLE, 3, "Hunt down 6 Fel Orcs in Hellfire Peninsula.", { poiArea = 465 }),
+        contract(85, "Northrend Dungeon in Torment I", STATE.AVAILABLE, 7, "Clear any Northrend dungeon at level 80 in Torment I or higher.", { poiArea = 0 }),
+        contract(86, "Clear the Halls: Hellfire Citadel: Ramparts", STATE.AVAILABLE, 1, "Slay 6 Bonechewer Hungerer and 6 Bleeding Hollow Archer in Hellfire Citadel: Ramparts.", { poiArea = 465 }),
+    }
+    BOARD.sent = {}; push(); run(5); eq(sent(), "accept 80, accept 82, accept 86")
+    INSTANCE = { "The Violet Hold", "party" }
+    BOARD.quests = { contract(90, "Violet Hold in Torment I", STATE.AVAILABLE, 7, "Clear Violet Hold at level 80 in Torment I or higher."),
+        contract(91, "Tempest Keep: The Arcatraz", STATE.AVAILABLE, 1, "Slay Harbinger Skyriss in Tempest Keep: The Arcatraz."),
+        contract(92, "Karazhan in Torment II", STATE.AVAILABLE, 7, "Clear Karazhan in Torment II or higher.") }
+    BOARD.sent = {}; push(); run(3); eq(sent(), "accept 90")
+    INSTANCE = { "Tempest Keep", "raid" }; BOARD.sent = {}; push(); run(3); eq(sent(), "", "the raid Tempest Keep is not The Arcatraz")
+    INSTANCE = { "Karazhan", "raid" }; BOARD.sent = {}; push(); run(3); eq(sent(), "accept 92")
+    SlashCmdList.EBONKIT("status")
+    INSTANCE = nil; ZONE = "Dun Morogh"; GetCurrentMapAreaID = realArea; db.here = false
+    ProjectEbonhold.ToolbeltService = nil; BOARD.answer = plainAnswer; BOARD.quests = {}; ns.Apply()
     db.quests.whole.take = true; db.quests.whole.turnIn = true
     SlashCmdList.EBONKIT("status")
 end
@@ -1486,7 +1704,8 @@ do
     -- the Call Board page: a row of two boxes for each contract, written to its settings
     local boxes = {}
     for _, f in ipairs(frames) do if f.parent == EbonkitOptionsCallboard and f.kind == "CheckButton" then boxes[#boxes + 1] = f end end
-    eq(#boxes, 1 + 2 * #ns.BOARD_QUESTS, "chat messages, then take and turn in for each contract")
+    eq(#boxes, 3 + 2 * #ns.BOARD_QUESTS, "chat messages, take and turn in for each contract, then the two for every contract")
+    eq(boxes[#boxes - 1]:GetChecked(), nil, "take what is for here: off"); eq(boxes[#boxes]:GetChecked(), nil, "turn in every contract: off")
     local q = ns.db.board.quests
     eq(boxes[1]:GetChecked(), ns.db.board.verbose and 1 or nil)
     eq(boxes[2]:GetChecked(), 1, "The Whole Board, take"); eq(boxes[4]:GetChecked(), nil, "Everything, Given Up, take")

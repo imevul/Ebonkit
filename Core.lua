@@ -18,13 +18,13 @@ ns.MODULES = {
     { key = "Repair", title = "Repair",
       text = "Repairs at merchants, and anywhere through the Toolbelt's Vendor." },
     { key = "Callboard", title = "Callboard", commands = { "status" },
-      text = "Takes and turns in the Call Board contracts you pick, The Whole Board among them." },
+      text = "Takes and turns in the Call Board contracts you pick, The Whole Board among them; on request every contract for where you are, and every one that is complete." },
     { key = "Toolbelt", title = "Toolbelt", commands = { "bar", "lock", "unlock", "reset" },
       text = "A hotbar with a button for each Toolbelt feature and waystone shortcut, and their key bindings." },
     { key = "Scores", title = "Scores", commands = { "score", "seen" },
       text = "Gear score, player score and a Torment estimate; the Torment other players were seen on." },
-    { key = "Advisor", title = "Advisor", commands = { "offering" },
-      text = "A small panel: what an offering would bank now and what a death would cost." },
+    { key = "Advisor", title = "Advisor", commands = { "offering", "alts" },
+      text = "A small panel: what an offering would bank now and what a death would cost. What every character has not banked, and a warning before a prestige clears it." },
     { key = "Ashes", title = "Soul Ashes", commands = { "ashes", "ash" },
       text = "The achievements that raise your Soul Ash multiplier: /ebonkit ashes, or shift-click the minimap button." },
     { key = "Frostveil", title = "Frostveil Gifts", commands = { "frostveil", "gifts", "share", "finder", "updates", "arrow", "pins", "toast" },
@@ -47,6 +47,8 @@ ns.defaults = {
     },
     board = {
         verbose = true,
+        here      = false,   -- take every contract for the zone, dungeon or raid the character is in
+        turnInAll = false,   -- turn in every contract that is complete (and keep The Whole Board held)
         quests  = {          -- [key of ns.BOARD_QUESTS] = which of the two is done for you
             whole      = { take = true,  turnIn = true },
             everything = { take = false, turnIn = false },
@@ -101,6 +103,11 @@ ns.defaults = {
         locked       = false,
         hideInCombat = false,
         scale        = 1,
+    },
+    alts = {
+        warn      = true,    -- the warning next to the prestige dialog
+        chars     = {},      -- [realm][name] = { ashes, shards, class, level, at }: what the run had not banked when last seen
+        prestiges = {},      -- [realm] = the account's prestiges when last seen: a rise clears the other characters
     },
 }
 
@@ -176,6 +183,15 @@ end
 
 function ns.Callboard()
     return ProjectEbonhold and ProjectEbonhold.Callboard
+end
+
+-- A title as it is compared: no colour codes, no punctuation, lower case.
+function ns.PlainTitle(text)
+    text = string.gsub(text or "", "|c%x%x%x%x%x%x%x%x", "")
+    text = string.gsub(text, "|r", "")
+    text = string.gsub(text, "%p", "")
+    text = string.gsub(text, "%s+", " ")
+    return string.lower(strtrim(text))
 end
 
 -- ── Numbers ──────────────────────────────────────────────────────────────────

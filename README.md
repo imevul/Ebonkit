@@ -16,7 +16,7 @@ Each feature is a module, an addon of its own that Ebonkit loads at login:
 | Callboard | `Ebonkit_Callboard` | Call Board contracts taken and turned in |
 | Toolbelt | `Ebonkit_Toolbelt` | the Toolbelt hotbar and its key bindings |
 | Scores | `Ebonkit_Scores` | gear score, player score, Torment estimate, the Torment of other players |
-| Advisor | `Ebonkit_Advisor` | the offering advisor |
+| Advisor | `Ebonkit_Advisor` | the offering advisor, every character's unbanked Soul Ashes and Shards, the prestige warning |
 | Soul Ashes | `Ebonkit_Ashes` | the Soul Ash achievement list |
 | Frostveil Gifts | `Ebonkit_Frostveil` | the Frostveil tracker, arrow, pins and notices |
 
@@ -36,12 +36,19 @@ Takes and turns in four contracts of the Call Board for you. The options have a 
 - **The Whole Board** (claim other contracts): both on by default.
 - **Everything, Given Up** (prestige), **One More Door** (Dungeon Finder runs), **A Life, Lived Through** (level 80 in one run): off until you tick them.
 
-The contracts are found by their title. The server only accepts this next to a Call Board, or anywhere if the character owns the Toolbelt's portable Call Board:
+Two more switches cover every contract, both off until you tick them:
 
-- With the portable board, Ebonkit watches the quest log and does it by itself.
+- **Take what is for here**: takes every contract the board offers for where you are. Outside, that is the zone of the contract's camp; in a dungeon or raid, the contracts that name it, its Torment contracts included when the Torment of the run is high enough. Left alone: a contract that would pay nothing at your level, one you abandoned, a dungeon's contracts while you only stand at its door, and the Torment contracts for "any" dungeon or raid boss.
+- **Turn in every contract**: claims every contract as soon as it is complete, whatever the table says. A profession contract hands over its items.
+
+The Whole Board only counts the claims made while it is held. So it goes first: it is turned in the moment it is complete and taken again before the next contract is claimed, also after a claim you made by hand. With "turn in every contract" on, it is taken again even when its own boxes are off.
+
+The contracts of the table are found by their title. The server only accepts all this next to a Call Board, or anywhere if the character owns the Toolbelt's portable Call Board:
+
+- With the portable board, Ebonkit follows the quest log and the zone: a contract the log shows complete is claimed at once from the board it already has, and the board is asked for when you change zone (not more than once a minute) or when it cannot say.
 - Without it, it happens when you open the Call Board.
 
-One request is sent at a time, two seconds apart at the least; the board the server sends after each brings the next. A contract whose claim costs gold is never claimed automatically. `/ebonkit status` prints what the module saw.
+One request is sent at a time, half a second apart at the least; the board the server sends after each brings the next. A contract whose claim costs gold is never claimed automatically. `/ebonkit status` prints what the module saw, and what it takes for "here". The dungeon names are read from the contracts' English text.
 
 ## Toolbelt hotbar
 
@@ -144,6 +151,16 @@ A small movable panel for the run in progress:
 - one line of advice (finish the contract first, the bonus is at its cap, no offering left...).
 
 It only reads what the server already sent to its own interface. It never offers, takes a contract or accepts death. `/ebonkit offering` shows or hides it.
+
+### Every character, and the prestige warning
+
+A prestige clears the Soul Ashes and Shards of every character of the account, also those a run has not banked yet. The client only knows the run of the character logged in, so Ebonkit writes it down for each character as you play it:
+
+- `/ebonkit alts` lists what each character of the realm had not banked when last seen (`/ebonkit alts forget <name>` drops a deleted one); the advisor's tooltip names the other characters with something left;
+- when the prestige dialog opens, a notice under it names the characters that still hold unbanked Soul Ashes or Shards, and says so when the contract *Everything, Given Up* is not in your quest log (it asks for the Call Board once, to tell "on offer" from "done for today"). The switch is on the Advisor page of the options;
+- after a prestige the other characters are set to zero. It is known by the account's prestige count going up, so one done while Ebonkit was off is caught at the next login.
+
+The figures of an alt are as old as your last session on it, and a character never played with this version is unknown. The notice changes nothing of the dialog: the button stays yours.
 
 ## Testing
 

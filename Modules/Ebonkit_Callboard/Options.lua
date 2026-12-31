@@ -45,6 +45,16 @@ for i, quest in ipairs(ns.BOARD_QUESTS) do
         nil, quest.title .. ": auto-turn-in")
 end
 
+-- made after the table, placed above it, next to "Chat messages"
+page:Check("Take what is for here", COL[2], -62,
+    function() return ns.db.board.here end,
+    function(v) ns.db.board.here = v end,
+    "Takes every contract the board offers for where you are: the zone you stand in, or the dungeon or raid you are in, its Torment contracts included (those your Torment is high enough for).|n|nA contract that would pay nothing at your level is left, and so is one you abandoned.")
+page:Check("Turn in every contract", COL[3], -62,
+    function() return ns.db.board.turnInAll end,
+    function(v) ns.db.board.turnInAll = v end,
+    "Claims every contract as soon as it is complete, whatever the table below says. One whose claim costs gold is left to you; a profession contract hands over its items.|n|nThe Whole Board is then turned in and taken again between the other claims, so that each of them counts.")
+
 local below = TOP - 24 - #ns.BOARD_QUESTS * ROW - 4
 page:Rule(below, 16, X_TURN + 70)
-page:Note("Both work while the Call Board is open, or anywhere when the character owns the Toolbelt's portable Call Board: then the module watches the quest log and asks for the board by itself. The contracts are found by their title.", below - 12)
+page:Note("Both work while the Call Board is open, or anywhere when the character owns the Toolbelt's portable Call Board: then the module watches the quest log and asks for the board by itself. The contracts of the table are found by their title; what is \"for here\" by the zone of the contract's camp and, in a dungeon or raid, by the name in its text.", below - 12)

@@ -191,6 +191,8 @@ local function Amounts(ashes, shards)
     return Amount(ashes) .. ASH .. "  " .. Amount(shards) .. SHARD
 end
 
+ns.AshAmounts = Amounts   -- "12,340 [ash]  85 [shard]", for the list of characters
+
 local function Set(key, text, color)
     local line = panel.lines[key]
     line.value:SetText(text)
@@ -282,6 +284,7 @@ local function CreatePanel()
         if not ns.db.offering.locked then
             GameTooltip:AddLine("Drag to move. /ebonkit offering hides it.", 0.5, 0.5, 0.5, true)
         end
+        if ns.AltsTooltip then ns.AltsTooltip(GameTooltip) end
         GameTooltip:Show()
     end)
     panel:SetScript("OnLeave", function() GameTooltip:Hide() end)

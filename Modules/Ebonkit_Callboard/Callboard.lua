@@ -1,42 +1,57 @@
 -- Ebonkit, Callboard module: Call Board contracts taken and turned in for you.
--- For each contract of ns.BOARD_QUESTS ("The Whole Board" and its like) the options have two
--- switches: turn it in when it is complete, take it when the character does not hold it.
+-- Three things can be switched on (all but The Whole Board are off at first):
+--   * for each contract of ns.BOARD_QUESTS ("The Whole Board" and its like): turn it in when it
+--     is complete, take it when the character does not hold it;
+--   * take every contract that is for where the character stands: the zone, or the dungeon or
+--     raid it is in, Torment contracts of that dungeon included (ns.db.board.here);
+--   * turn in every contract that is complete (ns.db.board.turnInAll).
 --
 -- The board is server-side: the client only knows it from the payload the
 -- server sends when asked (ProjectEbonhold.Callboard). So this module acts each
 -- time a board arrives - whenever the Call Board window is opened - and, for a
--- character that owns the Toolbelt's portable Call Board, asks for the board by
--- itself when the quest log says there is something to do. Accepting or
--- claiming away from a board without the portable one is refused by the server
--- ("far"); after such a refusal the module waits before trying again.
+-- character that owns the Toolbelt's portable Call Board, also when the quest log or the zone
+-- changes: a contract the log shows complete is claimed at once from the board in hand, and the
+-- board is asked for when that one cannot say. Accepting or claiming away from a board without
+-- the portable one is refused by the server ("far"); after such a refusal the module waits.
 --
 -- One request is sent at a time. The server follows each accepted one with a fresh board, and
--- that board brings the next request: a turn-in is picked up again from there, and several
--- contracts are worked off one after the other.
+-- that board brings the next request. The Whole Board counts the claims of the other contracts,
+-- and only while it is held: so it goes first, turned in as soon as it is complete and taken
+-- again before the next contract is claimed.
 
 local ADDON, ns = "Ebonkit", Ebonkit
 
 local M = {}
 table.insert(ns.modules, M)
 
-local SEND_GAP     = 2      -- seconds between two requests (accept or claim), whatever the contract
+local SEND_GAP     = 0.5    -- seconds between two requests (accept or claim), whatever the contract
 local ANSWER_WAIT  = 8      -- an answer is not waited for longer than this
 local FAR_WAIT     = 30     -- after "You must stand next to the Call Board"
 local REFUSED_WAIT = 120    -- after any other refusal (log full, not offered...)
-local POLL         = 5      -- quest log check
-local REQUEST_GAP  = 15     -- between two board requests, at the very least
+local TICK         = 0.25   -- the quest log and the zone are looked at this soon after they changed
+local POLL         = 5      -- ... and the log is read anyway this often
+local LOGIN_WAIT   = 8      -- no board is asked for before this long after login
+local REQUEST_GAP  = 5      -- between two board requests, at the very least
 local RETRY_CLAIM  = 60     -- board asked again while a contract stays complete
 local RETRY_TAKE   = 600    -- board asked again while a contract is not held
+local BOARD_FRESH  = 60     -- a board this young is not asked for again on a zone change
 
 local lastSent = 0
 local farUntil = 0     -- nothing is sent before this time: the server said the board is too far
 local blocked = {}     -- [op .. questId] = the time until which that request is not sent again
 local pending          -- { op, questId, title, at, boards }: the request waiting for its answer
 local lastRequest = 0
+local askQueued = false
+local askedFirst = false   -- the first board of the session was asked for
 local lastStatus = {}  -- [contract key] = what the quest log said at the last poll
+local lastComplete = {}   -- [questId] = true: complete in the quest log at the last look
 local hooked = false
 local looks = 0        -- only the look asked for last is taken
 local seen = { boards = 0 }   -- what happened last, for /ebonkit status
+local contracts = {}   -- [questId] = true: a contract of a board seen in this session
+local lastState = {}   -- [questId] = its state on the board before this one
+local declined = {}    -- [questId] = true: held, then given up by the player: not taken for the zone again
+local logDirty, zoneDirty, calm = true, false, false
 
 local Look
 
@@ -44,20 +59,27 @@ local function Note(text)
     seen.note, seen.noteAt = text, GetTime()
 end
 
--- A title as it is compared: no colour codes, no punctuation, lower case.
-local function Plain(text)
-    text = string.gsub(text or "", "|c%x%x%x%x%x%x%x%x", "")
-    text = string.gsub(text, "|r", "")
-    text = string.gsub(text, "%p", "")
-    text = string.gsub(text, "%s+", " ")
-    return string.lower(strtrim(text))
-end
+local Plain = ns.PlainTitle   -- a title as it is compared
+
+local byTitle = {}     -- [plain title] = the contract of ns.BOARD_QUESTS
+for _, quest in ipairs(ns.BOARD_QUESTS) do byTitle[Plain(quest.title)] = quest end
 
 local function Setting(quest)
     return ns.db.board.quests[quest.key]
 end
 
+-- What is done for a contract of ns.BOARD_QUESTS. With "turn in every contract" on, The Whole
+-- Board is taken again too: it only counts the claims made while it is held.
+local function TurnsIn(quest)
+    return (Setting(quest).turnIn or ns.db.board.turnInAll) and true or false
+end
+
+local function Takes(quest)
+    return (Setting(quest).take or (quest.key == "whole" and ns.db.board.turnInAll)) and true or false
+end
+
 local function AnyOn()
+    if ns.db.board.here or ns.db.board.turnInAll then return true end
     for _, quest in ipairs(ns.BOARD_QUESTS) do
         local s = Setting(quest)
         if s.take or s.turnIn then return true end
@@ -65,33 +87,124 @@ local function AnyOn()
     return false
 end
 
--- Every contract of that title: the board can list several under one name
--- (one done for today next to the one on offer), so the first match is not enough.
-local function FindOnBoard(board, quest)
-    local found = {}
-    local wanted = Plain(quest.title)
-    if not board or not board.quests then return found end
-    for _, q in ipairs(board.quests) do
-        if Plain(q.title) == wanted then table.insert(found, q) end
+-- ── Where the character is ───────────────────────────────────────────────────
+local ROMAN = { I = 1, V = 5, X = 10, L = 50, C = 100 }
+
+-- "XIV" -> 14
+local function Roman(text)
+    local total, last = 0, 0
+    for i = #text, 1, -1 do
+        local v = ROMAN[text:sub(i, i)]
+        if not v then return nil end
+        if v < last then total = total - v else total = total + v; last = v end
     end
-    return found
+    return total > 0 and total or nil
 end
 
--- The quest log: [plain title] = "complete" or "progress".
-local function LogStatuses()
-    local log = {}
-    for i = 1, GetNumQuestLogEntries() do
-        local title, _, _, _, isHeader, _, isComplete = GetQuestLogTitle(i)
-        if not isHeader and title then
-            local plain = Plain(title)
-            if isComplete == 1 then
-                log[plain] = "complete"
-            elseif not log[plain] then
-                log[plain] = "progress"
-            end
+-- The words of a place's name, without "the": { word = true }, and how many.
+local function Words(text)
+    local words, count = {}, 0
+    for word in Plain(text):gmatch("%S+") do
+        if word ~= "the" and not words[word] then
+            words[word] = true
+            count = count + 1
         end
     end
-    return log
+    return words, count
+end
+
+local function Within(a, b)
+    for word in pairs(a) do
+        if not b[word] then return false end
+    end
+    return true
+end
+
+-- The instance's name against the one a contract gives. The board writes the wings in full
+-- ("Hellfire Citadel: Ramparts", "Auchindoun: Sethekk Halls") where the game says "Hellfire
+-- Ramparts" and "Sethekk Halls": every word of the game's name must be in the contract's, and
+-- every word after the contract's colon in the game's ("Tempest Keep" is not "Tempest Keep: The
+-- Arcatraz").
+local function SameInstance(instance, named)
+    local a, countA = Words(instance)
+    local b, countB = Words(named:match(":%s*([^:]+)$") or named)
+    if countA == 0 or countB == 0 then return false end
+    return Within(a, (Words(named))) and Within(b, a)
+end
+
+-- The dungeon or raid a contract names: "Slay Aku'mai in Blackfathom Deeps." and "Clear Azjol-Nerub
+-- at level 80 in Torment I or higher." (the texts are the server's, in English).
+local function InstanceOf(q)
+    local text = q.objectives or ""
+    return text:match("^Clear (.-) at level %d+ in Torment") or text:match("^Clear (.-) in Torment")
+        or text:match("^.* in ([^,]-)%.?%s*$")
+end
+
+-- The Torment a contract asks for ("... in Torment III or higher"), nil when it asks for none.
+local function TormentOf(q)
+    local numeral = (q.title or ""):match("Torment (%u+)") or (q.objectives or ""):match("Torment (%u+)")
+    return numeral and Roman(numeral)
+end
+
+-- The Torment of what the character is in (the instance's when it differs from its own), or nil.
+local function TormentHere()
+    local service = ProjectEbonhold and ProjectEbonhold.HardmodeService
+    local get = service and (service.GetEffectiveDifficulty or service.GetCurrentDifficulty)
+    local tier = get and tonumber(get())
+    return tier and (tier - 1) or nil   -- tier 1 is Normal
+end
+
+-- Where the character stands, read once for a whole board: { instance = name } in a dungeon or
+-- raid, else { area = WorldMapArea id, zone = plain name }.
+local function Here()
+    local inInstance, kind = IsInInstance()
+    if inInstance and (kind == "party" or kind == "raid") then
+        return { instance = (GetInstanceInfo and GetInstanceInfo()) or GetRealZoneText() or "", torment = TormentHere() }
+    end
+    local zone = GetRealZoneText() or ""
+    local here = { zone = zone ~= "" and Plain((zone:gsub("^[Tt]he%s+", ""))) or nil }
+    -- the world map answers for the zone it shows: left alone while the player looks at it
+    if not (WorldMapFrame and WorldMapFrame:IsShown()) then
+        SetMapToCurrentZone()
+        here.area = (GetCurrentMapAreaID() or 0) - 1   -- GetCurrentMapAreaID is the WorldMapArea id + 1
+    end
+    return here
+end
+
+-- Is that contract for where the character is?
+local function IsHere(q, here)
+    local CATEGORY = ns.Callboard().CATEGORY or {}
+    local instanced = q.category == (CATEGORY.DUNGEON or 1) or q.category == (CATEGORY.RAID or 2)
+        or q.category == (CATEGORY.TORMENT or 7)
+    if here.instance then
+        if not instanced then return false end
+        local named = InstanceOf(q)
+        if not named or not SameInstance(here.instance, named) then return false end
+        -- a contract for a higher Torment than this run's cannot be done here
+        local needs = TormentOf(q)
+        return not needs or (here.torment ~= nil and here.torment >= needs)
+    end
+    -- outside: the zone of the contract's camp; a dungeon's camp is its door, which is not the dungeon
+    if instanced then return false end
+    if (q.poiArea or 0) > 0 and here.area and here.area > 0 then return q.poiArea == here.area end
+    local zone = (q.objectives or ""):match("^.* in ([^,]-)%.?%s*$")
+    return zone ~= nil and here.zone ~= nil and Plain((zone:gsub("^[Tt]he%s+", ""))) == here.zone
+end
+
+-- ── The quest log ────────────────────────────────────────────────────────────
+-- [plain title] = "complete" or "progress", and the same by quest id.
+local function LogStatuses()
+    local log, ids = {}, {}
+    for i = 1, GetNumQuestLogEntries() do
+        local title, _, _, _, isHeader, _, isComplete, _, id = GetQuestLogTitle(i)
+        if not isHeader and title then
+            local plain = Plain(title)
+            local status = (isComplete == 1) and "complete" or "progress"
+            if status == "complete" or not log[plain] then log[plain] = status end
+            if id then ids[id] = status end
+        end
+    end
+    return log, ids
 end
 
 local function Busy()
@@ -135,41 +248,71 @@ end
 -- number of requests that are due but held back after a refusal.
 local function Choose(board)
     local STATE = ns.Callboard().STATE
+    local db = ns.db.board
     local now = GetTime()
-    local claim, accept, held = nil, nil, 0
+    local _, logIds = LogStatuses()
+    local here = db.here and Here() or nil
     seen.found = {}
-    for _, quest in ipairs(ns.BOARD_QUESTS) do
-        local s = Setting(quest)
-        local found = FindOnBoard(board, quest)
-        seen.found[quest.key] = found
-        if s.take or s.turnIn then
-            local complete, available, holding
-            for _, q in ipairs(found) do
-                if q.state == STATE.COMPLETE then
-                    -- a contract whose claim costs gold is left to the player
-                    if (q.cost or 0) == 0 then complete = complete or q end
-                elseif q.state == STATE.ACCEPTED then
-                    holding = true
-                elseif q.state == STATE.AVAILABLE then
-                    available = available or q
-                end
-            end
-            local op, q
-            if complete and s.turnIn then
-                op, q = "claim", complete
-            elseif available and s.take and not holding and not complete then
-                op, q = "accept", available
-            end
-            if op and now < (blocked[op .. q.questId] or 0) then
-                held = held + 1
-            elseif op == "claim" then
-                claim = claim or q
-            elseif op == "accept" then
-                accept = accept or q
-            end
+    for _, quest in ipairs(ns.BOARD_QUESTS) do seen.found[quest.key] = {} end
+
+    -- The contracts in groups: those of ns.BOARD_QUESTS by title (the board can list several
+    -- under one name, one done for today next to the one on offer, and the tiers of The Whole
+    -- Board share theirs), every other one on its own.
+    local groups, order = {}, {}
+    for _, q in ipairs(board.quests or {}) do
+        local quest = byTitle[Plain(q.title)]
+        local key = quest and quest.key or q.questId
+        local g = groups[key]
+        if not g then
+            g = { quest = quest }
+            groups[key] = g
+            order[#order + 1] = g
+        end
+        if quest then table.insert(seen.found[quest.key], q) end
+        local state = q.state
+        -- the quest log knows of a completion before a new board does
+        if state == STATE.ACCEPTED and logIds[q.questId] == "complete" then state = STATE.COMPLETE end
+        if state == STATE.COMPLETE then
+            -- a contract whose claim costs gold is left to the player
+            if (q.cost or 0) == 0 then g.complete = g.complete or q end
+        elseif state == STATE.ACCEPTED then
+            g.holding = true
+        elseif state == STATE.AVAILABLE then
+            g.available = g.available or q
         end
     end
-    -- turn-ins first: the fresh board that follows one brings its pick-up
+
+    local whole, claim, accept, held = nil, nil, nil, 0
+    for _, g in ipairs(order) do
+        local turnsIn, takes
+        if g.quest then
+            turnsIn, takes = TurnsIn(g.quest), Takes(g.quest)
+        else
+            turnsIn = db.turnInAll
+        end
+        if not takes and here and g.available and not declined[g.available.questId]
+            and g.available.payPct ~= 0 and IsHere(g.available, here) then
+            takes = true
+        end
+        local op, q
+        if g.complete and turnsIn then
+            op, q = "claim", g.complete
+        elseif g.available and takes and not g.holding and not g.complete then
+            op, q = "accept", g.available
+        end
+        if op and now < (blocked[op .. q.questId] or 0) then
+            held = held + 1
+        elseif op and g.quest and g.quest.key == "whole" then
+            whole = { op, q }
+        elseif op == "claim" then
+            claim = claim or q
+        elseif op == "accept" then
+            accept = accept or q
+        end
+    end
+    -- The Whole Board before anything else, so that no claim goes by while it is not held; then
+    -- the turn-ins: the fresh board that follows one brings its pick-up
+    if whole then return whole[1], whole[2], held end
     if claim then return "claim", claim, held end
     if accept then return "accept", accept, held end
     return nil, nil, held
@@ -181,6 +324,7 @@ Look = function()
     local board = service and service.board
     if not board or not AnyOn() then return end
     if Busy() then
+        calm = true   -- looked at again when the fight is over
         Note("board seen in combat or dead: nothing done")
         return
     end
@@ -200,7 +344,7 @@ Look = function()
     end
     local wait = lastSent + SEND_GAP - now
     if wait > 0 then
-        Later(wait + 0.1)
+        Later(wait + 0.05)
         return
     end
     Send(op, q)
@@ -212,7 +356,14 @@ local function OnBoard(board)
     seen.boards = seen.boards + 1
     seen.boardAt = GetTime()
     seen.count = board and board.quests and #board.quests or 0
-    Later(0.3)
+    local STATE = ns.Callboard().STATE
+    for _, q in ipairs(board and board.quests or {}) do
+        contracts[q.questId] = true
+        -- held on the last board and on offer again: the player gave it up
+        if q.state == STATE.AVAILABLE and lastState[q.questId] == STATE.ACCEPTED then declined[q.questId] = true end
+        lastState[q.questId] = q.state
+    end
+    Later(0.1)
 end
 
 local function OnResult(r)
@@ -227,8 +378,10 @@ local function OnResult(r)
         Note(p.op .. " accepted by the server")
         -- the board in hand may still show the contract as it was: not asked twice
         blocked[p.op .. p.questId] = now + 5
+        -- a contract that is on offer again right after its claim was not given up
+        if p.op == "claim" then lastState[p.questId], declined[p.questId] = nil, nil end
         -- the fresh board brings the next request; when it came before this answer, look now
-        if seen.boards > p.boards then Later(0.3) end
+        if seen.boards > p.boards then Later(0.1) end
     elseif r.reason == "far" then
         farUntil = now + FAR_WAIT
         Note(p.op .. " refused: far")
@@ -250,33 +403,87 @@ local function HasPortableBoard()
     return state and state.owned.callboard
 end
 
-local function Poll()
+-- Asks for the board, now or as soon as the last request is old enough.
+local function Ask()
     local board = ns.Callboard()
-    if not board or not AnyOn() then return end
-    if not HasPortableBoard() or Busy() then return end
+    if not board or not AnyOn() or not HasPortableBoard() then return end
+    local wait = lastRequest + REQUEST_GAP - GetTime()
+    if wait > 0 then
+        if not askQueued then
+            askQueued = true
+            ns.After(wait + 0.05, function()
+                askQueued = false
+                Ask()
+            end)
+        end
+        return
+    end
+    lastRequest = GetTime()
+    askedFirst = true
+    board.Request()
+end
 
-    -- checked before the statuses are remembered: a change seen too early is seen again
+-- The quest log, read every few seconds and at once after it changed.
+local function Poll()
+    local service = ns.Callboard()
+    if not service or not AnyOn() then return end
+    if not HasPortableBoard() then return end
+    if Busy() then
+        calm = true
+        return
+    end
+
     local since = GetTime() - lastRequest
-    if since < REQUEST_GAP then return end
-
-    local log = LogStatuses()
-    local ask = false
+    local log, ids = LogStatuses()
+    local ask, look = false, false
     for _, quest in ipairs(ns.BOARD_QUESTS) do
-        local s = Setting(quest)
         local status = log[Plain(quest.title)] or "none"
         local changed = status ~= lastStatus[quest.key]
         lastStatus[quest.key] = status
-        if status == "complete" and s.turnIn then
+        if status == "complete" and TurnsIn(quest) then
             ask = ask or changed or since >= RETRY_CLAIM
-        elseif status == "none" and s.take then
+        elseif status == "none" and Takes(quest) then
             ask = ask or changed or since >= RETRY_TAKE
+        end
+    end
+
+    -- every contract: one that just became complete is claimed from the board in hand
+    local db = ns.db.board
+    local complete = {}
+    for id, status in pairs(ids) do
+        if status == "complete" and contracts[id] then
+            complete[id] = true
+            if db.turnInAll and not lastComplete[id] then look = true end
+        end
+    end
+    lastComplete = complete
+
+    local board = service.board
+    if db.turnInAll or db.here then
+        if seen.boards == 0 then
+            -- nothing is known of the contracts before the first board
+            if not askedFirst or since >= BOARD_FRESH then ask = true end
+        elseif board and (board.dailyResetIn or 0) > 0 and service.GetResetTimers and since >= BOARD_FRESH
+            and service.GetResetTimers() <= 0 then
+            ask = true   -- the day turned: the board has new contracts
         end
     end
     -- one board answers for every contract
     if ask then
-        lastRequest = GetTime()
-        board.Request()
+        Ask()
+    elseif look and board then
+        Later(0)
     end
+end
+
+-- The character went somewhere else: what the board in hand has for the new place, and a
+-- fresh board when that one is old.
+local function OnZone()
+    if not ns.db.board.here or not HasPortableBoard() then return end
+    local service = ns.Callboard()
+    if not service then return end
+    if service.board then Later(0.3) end
+    if not service.board or not seen.boardAt or GetTime() - seen.boardAt >= BOARD_FRESH then Ask() end
 end
 
 function M.Init()
@@ -292,22 +499,53 @@ function M.Init()
     end)
 
     -- first look a little after login, once the Toolbelt's state has arrived
-    lastRequest = GetTime() - REQUEST_GAP + 8
+    lastRequest = GetTime() - REQUEST_GAP + LOGIN_WAIT
     local f = CreateFrame("Frame")
-    local t = 0
+    -- the events only raise a flag: QUEST_LOG_UPDATE comes with every kill that counts
+    f:RegisterEvent("QUEST_LOG_UPDATE")
+    f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    f:RegisterEvent("PLAYER_ENTERING_WORLD")
+    f:RegisterEvent("PLAYER_REGEN_ENABLED")
+    f:RegisterEvent("PLAYER_UNGHOST")
+    f:RegisterEvent("PLAYER_ALIVE")
+    f:SetScript("OnEvent", function(self, event)
+        if event == "QUEST_LOG_UPDATE" then
+            logDirty = true
+        elseif event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD" then
+            zoneDirty = true
+        elseif calm then
+            calm = false
+            logDirty = true
+            Later(0.5)
+        end
+    end)
+    local tick, sincePoll = 0, 0
     f:SetScript("OnUpdate", function(self, elapsed)
-        t = t + elapsed
-        if t < POLL then return end
-        t = 0
-        Poll()
+        tick = tick + elapsed
+        if tick < TICK then return end
+        sincePoll = sincePoll + tick
+        tick = 0
+        if zoneDirty then
+            zoneDirty = false
+            OnZone()
+        end
+        if logDirty or sincePoll >= POLL then
+            logDirty = false
+            sincePoll = 0
+            Poll()
+        end
     end)
 end
 
 -- A changed switch is acted on at the next poll, and what was held back gets another try.
 function M.Apply()
     lastStatus = {}
+    lastComplete = {}
     blocked = {}
+    declined = {}
     farUntil = 0
+    logDirty = true
+    if ns.db.board.here then zoneDirty = true end
 end
 
 -- /ebonkit status
@@ -315,6 +553,7 @@ function ns.BoardStatus()
     local now = GetTime()
     local function Ago(t) return t and string.format("%.0fs ago", now - t) or "never" end
     local log = LogStatuses()
+    local db = ns.db.board
     ns.Print("Callboard - Call Board hooked: " .. (hooked and "yes" or "NO") .. " | portable board: "
         .. (HasPortableBoard() and "yes" or "no") .. " | boards received: " .. seen.boards
         .. " (last " .. Ago(seen.boardAt) .. ", " .. tostring(seen.count or 0) .. " contracts)")
@@ -329,6 +568,18 @@ function ns.BoardStatus()
             .. (s.turnIn and "on" or "off") .. " | quest log: " .. (log[Plain(quest.title)] or "none") .. " | board: "
             .. (#parts > 0 and table.concat(parts, "; ") or (seen.found and "not on it" or "not seen yet")))
     end
+    local where = "off"
+    if db.here and ns.Callboard() then
+        local here = Here()
+        where = here.instance and ("in " .. here.instance .. (here.torment and (", " .. ns.TormentName(here.torment)) or ""))
+            or ("zone " .. tostring(here.zone) .. ", map " .. tostring(here.area))
+        local service, count = ns.Callboard(), 0
+        for _, q in ipairs(service.board and service.board.quests or {}) do
+            if IsHere(q, here) then count = count + 1 end
+        end
+        where = where .. ", " .. count .. " contract(s) of the board in hand"
+    end
+    ns.Print("  take what is for here: " .. where .. " | turn in every contract: " .. (db.turnInAll and "on" or "off"))
     ns.Print("  last: " .. (seen.note or "nothing yet") .. (seen.noteAt and (" (" .. Ago(seen.noteAt) .. ")") or ""))
 end
 

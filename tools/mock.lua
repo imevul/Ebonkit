@@ -278,7 +278,9 @@ function GetRepairAllCost() return 0, false end
 function CanMerchantRepair() return false end
 function CanGuildBankRepair() return false end
 function GetInventoryItemDurability() return 100, 100 end
-QUESTLOG = {}   -- { title, complete, quest id }
+QUESTLOG = {}   -- { title, complete, quest id, { objective texts } }
+function GetNumQuestLeaderBoards(i) return #(QUESTLOG[i][4] or {}) end
+function GetQuestLogLeaderBoard(o, i) return QUESTLOG[i][4][o], "monster", nil end
 function GetNumQuestLogEntries() return #QUESTLOG end
 function GetQuestLogTitle(i) local q = QUESTLOG[i]; return q[1], 80, nil, 0, nil, nil, q[2] and 1 or nil, nil, q[3] end
 INSTANCE = nil   -- { name, "party" | "raid" } while the character is in one
@@ -406,7 +408,15 @@ ProjectEbonhold.Callboard = {
     Request = function() BOARD.requests = BOARD.requests + 1; if BOARD.push then BOARD.push() end end,
     Accept = function(id) BOARD.sent[#BOARD.sent + 1] = { "accept", id, GetTime() }; if BOARD.answer then BOARD.answer("accept", id) end end,
     Claim = function(id) BOARD.sent[#BOARD.sent + 1] = { "claim", id, GetTime() }; if BOARD.answer then BOARD.answer("claim", id) end end,
+    -- the quest log's own abandon; the server's interface asks for the board afterwards
+    Abandon = function(id)
+        BOARD.abandoned[#BOARD.abandoned + 1] = id
+        for i = #QUESTLOG, 1, -1 do if QUESTLOG[i][3] == id then table.remove(QUESTLOG, i) end end
+        for _, q in ipairs(BOARD.quests or {}) do if q.questId == id then q.state = 0 end end
+        ProjectEbonhold.Callboard.Request()
+    end,
 }
+BOARD.abandoned = {}
 utils = { AddShiftHint = function() end }
 
 -- ── Load ─────────────────────────────────────────────────────────────────────
@@ -1691,6 +1701,52 @@ do
     INSTANCE = { "Tempest Keep", "raid" }; BOARD.sent = {}; push(); run(3); eq(sent(), "", "the raid Tempest Keep is not The Arcatraz")
     INSTANCE = { "Karazhan", "raid" }; BOARD.sent = {}; push(); run(3); eq(sent(), "accept 92")
     SlashCmdList.EBONKIT("status")
+
+    -- ── abandoned on leaving ─────────────────────────────────────────────────
+    -- the server puts what it accepts in the quest log
+    local function left() return table.concat(BOARD.abandoned, ", ") end
+    local function hold(id, title, objectives) QUESTLOG[#QUESTLOG + 1] = { title, false, id, objectives }; byId(id).state = STATE.ACCEPTED end
+    QUESTLOG = {}; BOARD.abandoned = {}; INSTANCE = { "Hellfire Ramparts", "party" }; ZONE = "Hellfire Ramparts"; ns.Apply()
+    BOARD.quests = {
+        contract(180, "Hellfire Citadel: Ramparts", STATE.AVAILABLE, 1, "Slay Omor the Unscarred in Hellfire Citadel: Ramparts.", { poiArea = 465 }),
+        contract(186, "Clear the Halls: Hellfire Citadel: Ramparts", STATE.AVAILABLE, 1, "Slay 6 Bonechewer Hungerer in Hellfire Citadel: Ramparts.", { poiArea = 465 }),
+        contract(187, "Hellfire Citadel: Ramparts in Torment I", STATE.AVAILABLE, 7, "Clear Hellfire Citadel: Ramparts at level 80 in Torment I or higher.", { poiArea = 465 }),
+        contract(184, "Bounty: Fel Orc", STATE.AVAILABLE, 3, "Hunt down 6 Fel Orcs in Hellfire Peninsula.", { poiArea = 465 }),
+    }
+    BOARD.sent = {}; push(); run(5); eq(sent(), "accept 180, accept 186, accept 187")
+    hold(180, "Hellfire Citadel: Ramparts", { "Omor the Unscarred slain: 0/1" })
+    hold(186, "Clear the Halls: Hellfire Citadel: Ramparts", { "Bonechewer Hungerer slain: 2/6" })
+    hold(187, "Hellfire Citadel: Ramparts in Torment I", { "Hellfire Citadel: Ramparts cleared: 0/1" })
+    hold(184, "Bounty: Fel Orc", { "Fel Orc slain: 0/6" })   -- taken by hand, at the board
+    local me = ns.db.board.taken[GetRealmName() .. "/" .. (UnitName("player") or "")]
+    eq(me[180].instance, "Hellfire Ramparts"); eq(me[184], nil, "only what was taken for the place is written down")
+    -- out of the dungeon, the switch off: everything is kept
+    INSTANCE = nil; ZONE = "Hellfire Peninsula"; AREA = 466; Fire("ZONE_CHANGED_NEW_AREA"); run(3); eq(left(), "", "off: nothing abandoned")
+    eq(sent(), "accept 180, accept 186, accept 187", "Fel Orc is held already")
+    -- on, but a spirit that was released stands outside too: not yet
+    db.leave = true; local dead = true; local wasDead = UnitIsDeadOrGhost; UnitIsDeadOrGhost = function() return dead end
+    ns.Apply(); run(3); eq(left(), "", "dead: nothing abandoned")
+    dead = false; Fire("PLAYER_UNGHOST"); run(3); UnitIsDeadOrGhost = wasDead
+    table.sort(BOARD.abandoned); eq(left(), "180, 187", "the untouched ones go; the one with 2/6 and the one taken by hand stay")
+    eq(me[180], nil); eq(me[187], nil); assert(me[186], "the one with progress is still written down")
+    eq(#QUESTLOG, 2)
+    -- back in: they are taken again, not held for given up
+    BOARD.sent = {}; INSTANCE = { "Hellfire Ramparts", "party" }; ZONE = "Hellfire Ramparts"; Fire("PLAYER_ENTERING_WORLD"); run(5)
+    eq(sent(), "accept 180, accept 187", "taken again on the way back in")
+    hold(180, "Hellfire Citadel: Ramparts", { "Omor the Unscarred slain: 0/1" }); hold(187, "Hellfire Citadel: Ramparts in Torment I", { "Hellfire Citadel: Ramparts cleared: 0/1" })
+    -- one complete, one turned in elsewhere: neither is abandoned, the second is forgotten
+    BOARD.abandoned = {}; QUESTLOG[#QUESTLOG - 1][2] = true; table.remove(QUESTLOG); byId(187).state = STATE.EXHAUSTED; run(10)
+    INSTANCE = nil; ZONE = "Hellfire Peninsula"; Fire("PLAYER_ENTERING_WORLD"); run(3)
+    eq(left(), "", "complete: kept"); eq(me[187], nil, "no longer in the log: forgotten"); assert(me[180])
+    -- a zone's contract, and another zone
+    QUESTLOG = {}; BOARD.quests = { contract(70, "Bounty: Trogg", STATE.AVAILABLE, 3, "Hunt down 6 Troggs in Dun Morogh.", { poiArea = 27 }) }
+    AREA = 28; ZONE = "Dun Morogh"; BOARD.sent = {}; ns.Apply(); push(); run(5); eq(sent(), "accept 70")
+    hold(70, "Bounty: Trogg", { "Trogg slain: 0/6" })
+    Fire("ZONE_CHANGED_NEW_AREA"); run(3); eq(left(), "", "still in Dun Morogh")
+    AREA = 31; ZONE = "Elwynn Forest"; Fire("ZONE_CHANGED_NEW_AREA"); run(3); eq(left(), "70", "the zone was left")
+    eq(next(me), nil, "nothing is held for a place any more")
+    SlashCmdList.EBONKIT("status")
+    db.leave = false; QUESTLOG = {}
     INSTANCE = nil; ZONE = "Dun Morogh"; GetCurrentMapAreaID = realArea; db.here = false
     ProjectEbonhold.ToolbeltService = nil; BOARD.answer = plainAnswer; BOARD.quests = {}; ns.Apply()
     db.quests.whole.take = true; db.quests.whole.turnIn = true
@@ -1704,8 +1760,10 @@ do
     -- the Call Board page: a row of two boxes for each contract, written to its settings
     local boxes = {}
     for _, f in ipairs(frames) do if f.parent == EbonkitOptionsCallboard and f.kind == "CheckButton" then boxes[#boxes + 1] = f end end
-    eq(#boxes, 3 + 2 * #ns.BOARD_QUESTS, "chat messages, take and turn in for each contract, then the two for every contract")
-    eq(boxes[#boxes - 1]:GetChecked(), nil, "take what is for here: off"); eq(boxes[#boxes]:GetChecked(), nil, "turn in every contract: off")
+    eq(#boxes, 4 + 2 * #ns.BOARD_QUESTS, "chat messages, take and turn in for each contract, then the three for every contract")
+    eq(boxes[#boxes - 2]:GetChecked(), nil, "take what is for here: off"); eq(boxes[#boxes]:GetChecked(), nil, "turn in every contract: off")
+    eq(boxes[#boxes - 1]:GetChecked(), nil, "abandon on leaving: off")
+    boxes[#boxes - 1]:SetChecked(true); boxes[#boxes - 1]:Fire("OnClick"); eq(ns.db.board.leave, true); ns.db.board.leave = false
     local q = ns.db.board.quests
     eq(boxes[1]:GetChecked(), ns.db.board.verbose and 1 or nil)
     eq(boxes[2]:GetChecked(), 1, "The Whole Board, take"); eq(boxes[4]:GetChecked(), nil, "Everything, Given Up, take")

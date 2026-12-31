@@ -13,7 +13,7 @@ page:Check("Chat messages", COL[1], -62,
     "Says when a contract was turned in or picked up, and when the Call Board refused it.")
 
 -- ── The table ────────────────────────────────────────────────────────────────
-local TOP = -106             -- the header row
+local TOP = -132             -- the header row
 local ROW = 28
 local X_NAME = COL[1] + 4
 local X_TAKE, X_TURN = 300, 430   -- the middle of the two columns of boxes
@@ -49,7 +49,11 @@ end
 page:Check("Take what is for here", COL[2], -62,
     function() return ns.db.board.here end,
     function(v) ns.db.board.here = v end,
-    "Takes every contract the board offers for where you are: the zone you stand in, or the dungeon or raid you are in, its Torment contracts included (those your Torment is high enough for).|n|nA contract that would pay nothing at your level is left, and so is one you abandoned.")
+    "Takes every contract the board offers for where you are: the zone you stand in, or the dungeon or raid you are in, its Torment contracts included (those your Torment is high enough for).|n|nA contract that would pay nothing at your level is left, and so is one you abandoned yourself.")
+page:Check("Abandon them when you leave", COL[2], -86,
+    function() return ns.db.board.leave end,
+    function(v) ns.db.board.leave = v end,
+    "Abandons a contract that was taken for where you were once you are somewhere else: another zone, or out of the dungeon or raid.|n|nOnly contracts Ebonkit took for the place, and only untouched ones: a contract with progress or a complete one is kept. It is taken again when you come back.")
 page:Check("Turn in every contract", COL[3], -62,
     function() return ns.db.board.turnInAll end,
     function(v) ns.db.board.turnInAll = v end,

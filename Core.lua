@@ -49,6 +49,8 @@ ns.defaults = {
         verbose = true,
         here      = false,   -- take every contract for the zone, dungeon or raid the character is in
         turnInAll = false,   -- turn in every contract that is complete (and keep The Whole Board held)
+        leave     = false,   -- abandon what was taken for a place when the character leaves it
+        taken     = {},      -- ["realm/name"][questId] = { title, instance | zone, area }: taken for a place
         quests  = {          -- [key of ns.BOARD_QUESTS] = which of the two is done for you
             whole      = { take = true,  turnIn = true },
             everything = { take = false, turnIn = false },

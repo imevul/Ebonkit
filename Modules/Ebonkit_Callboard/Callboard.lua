@@ -4,7 +4,9 @@
 --     is complete, take it when the character does not hold it;
 --   * take every contract that is for where the character stands: the zone, or the dungeon or
 --     raid it is in, Torment contracts of that dungeon included (ns.db.board.here);
---   * turn in every contract that is complete (ns.db.board.turnInAll).
+--   * turn in every contract that is complete (ns.db.board.turnInAll);
+--   * abandon what was taken for a place once the character left it, unless it has progress
+--     (ns.db.board.leave).
 --
 -- The board is server-side: the client only knows it from the payload the
 -- server sends when asked (ProjectEbonhold.Callboard). So this module acts each
@@ -51,6 +53,9 @@ local seen = { boards = 0 }   -- what happened last, for /ebonkit status
 local contracts = {}   -- [questId] = true: a contract of a board seen in this session
 local lastState = {}   -- [questId] = its state on the board before this one
 local declined = {}    -- [questId] = true: held, then given up by the player: not taken for the zone again
+local dropped = {}     -- [questId] = true: abandoned by this module on leaving: may be taken again
+local takenAt = {}     -- [questId] = when its pick-up was accepted: the quest log may not have it yet
+local loadedAt = GetTime()
 local logDirty, zoneDirty, calm = true, false, false
 
 local Look
@@ -162,13 +167,21 @@ local function Here()
         return { instance = (GetInstanceInfo and GetInstanceInfo()) or GetRealZoneText() or "", torment = TormentHere() }
     end
     local zone = GetRealZoneText() or ""
-    local here = { zone = zone ~= "" and Plain((zone:gsub("^[Tt]he%s+", ""))) or nil }
+    local here = { zone = zone ~= "" and Plain((zone:gsub("^[Tt]he%s+", ""))) or nil, name = zone }
     -- the world map answers for the zone it shows: left alone while the player looks at it
     if not (WorldMapFrame and WorldMapFrame:IsShown()) then
         SetMapToCurrentZone()
         here.area = (GetCurrentMapAreaID() or 0) - 1   -- GetCurrentMapAreaID is the WorldMapArea id + 1
     end
     return here
+end
+
+-- Is the character still at the place a contract was taken for? An unknown answer is yes.
+local function StillThere(place, here)
+    if place.instance then return here.instance ~= nil and Plain(here.instance) == Plain(place.instance) end
+    if here.instance then return false end
+    if (place.area or 0) > 0 and (here.area or 0) > 0 then return place.area == here.area end
+    return not place.zone or not here.zone or place.zone == here.zone
 end
 
 -- Is that contract for where the character is?
@@ -207,6 +220,33 @@ local function LogStatuses()
     return log, ids
 end
 
+-- What the log says of one quest: nil when it is not there, else "complete", "progress" (an
+-- objective counts something) or "untouched".
+local function LogProgress(questId)
+    for i = 1, GetNumQuestLogEntries() do
+        local title, _, _, _, isHeader, _, isComplete, _, id = GetQuestLogTitle(i)
+        if not isHeader and title and id == questId then
+            if isComplete == 1 then return "complete" end
+            for o = 1, GetNumQuestLeaderBoards(i) or 0 do
+                local text, _, finished = GetQuestLogLeaderBoard(o, i)
+                local have = tonumber((text or ""):match("(%d+)%s*/%s*%d+"))
+                if finished or (have and have > 0) then return "progress" end
+            end
+            return "untouched"
+        end
+    end
+    return nil
+end
+
+-- What this character holds because it was for where it stood: [questId] = { title, instance }
+-- or { title, zone, area, name }. Kept with the settings, so that a reload does not forget it.
+local function Taken()
+    local all = ns.db.board.taken
+    local key = (GetRealmName() or "") .. "/" .. (UnitName("player") or "")
+    all[key] = all[key] or {}
+    return all[key]
+end
+
 local function Busy()
     return UnitIsDeadOrGhost("player") or InCombatLockdown() or UnitAffectingCombat("player")
 end
@@ -223,10 +263,10 @@ local function Later(delay)
     end)
 end
 
-local function Send(op, q)
+local function Send(op, q, place)
     local now = GetTime()
     lastSent = now
-    local mine = { op = op, questId = q.questId, title = q.title, at = now, boards = seen.boards }
+    local mine = { op = op, questId = q.questId, title = q.title, at = now, boards = seen.boards, place = place }
     pending = mine
     Note("sent " .. op .. " for \"" .. tostring(q.title) .. "\" (" .. tostring(q.questId) .. ")")
     local board = ns.Callboard()
@@ -245,7 +285,8 @@ local function Send(op, q)
 end
 
 -- The first thing to do on that board: "claim" or "accept" and the contract, or nil. Also the
--- number of requests that are due but held back after a refusal.
+-- number of requests that are due but held back after a refusal, and the place when the contract
+-- is only taken because it is for there.
 local function Choose(board)
     local STATE = ns.Callboard().STATE
     local db = ns.db.board
@@ -282,9 +323,9 @@ local function Choose(board)
         end
     end
 
-    local whole, claim, accept, held = nil, nil, nil, 0
+    local whole, claim, accept, held, forHere = nil, nil, nil, 0, false
     for _, g in ipairs(order) do
-        local turnsIn, takes
+        local turnsIn, takes, placed
         if g.quest then
             turnsIn, takes = TurnsIn(g.quest), Takes(g.quest)
         else
@@ -292,7 +333,7 @@ local function Choose(board)
         end
         if not takes and here and g.available and not declined[g.available.questId]
             and g.available.payPct ~= 0 and IsHere(g.available, here) then
-            takes = true
+            takes, placed = true, true
         end
         local op, q
         if g.complete and turnsIn then
@@ -307,14 +348,14 @@ local function Choose(board)
         elseif op == "claim" then
             claim = claim or q
         elseif op == "accept" then
-            accept = accept or q
+            if not accept then accept, forHere = q, placed end
         end
     end
     -- The Whole Board before anything else, so that no claim goes by while it is not held; then
     -- the turn-ins: the fresh board that follows one brings its pick-up
     if whole then return whole[1], whole[2], held end
     if claim then return "claim", claim, held end
-    if accept then return "accept", accept, held end
+    if accept then return "accept", accept, held, forHere and here or nil end
     return nil, nil, held
 end
 
@@ -337,7 +378,7 @@ Look = function()
         Note("held back: the Call Board was too far")
         return
     end
-    local op, q, held = Choose(board)
+    local op, q, held, place = Choose(board)
     if not op then
         Note(held > 0 and (held .. " request(s) held back after a refusal") or "nothing to do")
         return
@@ -347,7 +388,7 @@ Look = function()
         Later(wait + 0.05)
         return
     end
-    Send(op, q)
+    Send(op, q, place)
 end
 
 -- The board is acted on a moment after it arrives, never inside the server
@@ -360,7 +401,9 @@ local function OnBoard(board)
     for _, q in ipairs(board and board.quests or {}) do
         contracts[q.questId] = true
         -- held on the last board and on offer again: the player gave it up
-        if q.state == STATE.AVAILABLE and lastState[q.questId] == STATE.ACCEPTED then declined[q.questId] = true end
+        if q.state == STATE.AVAILABLE and lastState[q.questId] == STATE.ACCEPTED then
+            if dropped[q.questId] then dropped[q.questId] = nil else declined[q.questId] = true end
+        end
         lastState[q.questId] = q.state
     end
     Later(0.1)
@@ -380,6 +423,12 @@ local function OnResult(r)
         blocked[p.op .. p.questId] = now + 5
         -- a contract that is on offer again right after its claim was not given up
         if p.op == "claim" then lastState[p.questId], declined[p.questId] = nil, nil end
+        if p.op == "accept" then
+            dropped[p.questId] = nil
+            takenAt[p.questId] = now
+            Taken()[p.questId] = p.place and { title = p.title, instance = p.place.instance,
+                zone = p.place.zone, area = p.place.area, name = p.place.name } or nil
+        end
         -- the fresh board brings the next request; when it came before this answer, look now
         if seen.boards > p.boards then Later(0.1) end
     elseif r.reason == "far" then
@@ -476,9 +525,45 @@ local function Poll()
     end
 end
 
--- The character went somewhere else: what the board in hand has for the new place, and a
--- fresh board when that one is old.
+-- Abandons what was taken for a place the character is no longer at. A contract with progress
+-- is kept, and so is a complete one. Abandoning is the quest log's own, so no board is needed;
+-- the server's interface asks for a fresh board afterwards.
+local function LeaveBehind()
+    local taken = Taken()
+    if not next(taken) then return end
+    -- the log is empty for a moment at login: nothing is forgotten on its word then
+    local logKnown = GetNumQuestLogEntries() > 0 or GetTime() - loadedAt > LOGIN_WAIT
+    local service = ns.Callboard()
+    local here = Here()
+    local gone = {}
+    for id, place in pairs(taken) do
+        local status = LogProgress(id)
+        if not status then
+            -- turned in, or abandoned by hand
+            if logKnown and GetTime() - (takenAt[id] or -ANSWER_WAIT) >= ANSWER_WAIT then gone[#gone + 1] = id end
+        elseif status == "untouched" and ns.db.board.leave and service and service.Abandon
+            and not StillThere(place, here) then
+            if UnitIsDeadOrGhost("player") then
+                calm = true   -- a released spirit stands outside the dungeon: looked at again when alive
+            else
+                gone[#gone + 1] = id
+                dropped[id] = true
+                service.Abandon(id)
+                Note("abandoned \"" .. tostring(place.title) .. "\" (" .. tostring(id) .. ") on leaving")
+                if ns.db.board.verbose then
+                    ns.Print("abandoned |cffffd100" .. tostring(place.title) .. "|r: you left "
+                        .. tostring(place.instance or place.name or "its zone") .. ".")
+                end
+            end
+        end
+    end
+    for _, id in ipairs(gone) do taken[id] = nil end
+end
+
+-- The character went somewhere else: what was taken for the old place, what the board in hand
+-- has for the new one, and a fresh board when that one is old.
 local function OnZone()
+    LeaveBehind()
     if not ns.db.board.here or not HasPortableBoard() then return end
     local service = ns.Callboard()
     if not service then return end
@@ -516,6 +601,7 @@ function M.Init()
         elseif calm then
             calm = false
             logDirty = true
+            zoneDirty = true
             Later(0.5)
         end
     end)
@@ -545,7 +631,8 @@ function M.Apply()
     declined = {}
     farUntil = 0
     logDirty = true
-    if ns.db.board.here then zoneDirty = true end
+    dropped = {}
+    if ns.db.board.here or ns.db.board.leave then zoneDirty = true end
 end
 
 -- /ebonkit status
@@ -579,7 +666,10 @@ function ns.BoardStatus()
         end
         where = where .. ", " .. count .. " contract(s) of the board in hand"
     end
-    ns.Print("  take what is for here: " .. where .. " | turn in every contract: " .. (db.turnInAll and "on" or "off"))
+    local held = 0
+    for _ in pairs(Taken()) do held = held + 1 end
+    ns.Print("  take what is for here: " .. where .. " | abandon on leaving: " .. (db.leave and "on" or "off")
+        .. " (" .. held .. " held for a place) | turn in every contract: " .. (db.turnInAll and "on" or "off"))
     ns.Print("  last: " .. (seen.note or "nothing yet") .. (seen.noteAt and (" (" .. Ago(seen.noteAt) .. ")") or ""))
 end
 

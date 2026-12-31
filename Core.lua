@@ -47,6 +47,7 @@ ns.defaults = {
     },
     board = {
         verbose = true,
+        combat    = true,    -- contracts are taken and turned in during a fight too
         here      = false,   -- take every contract for the zone, dungeon or raid the character is in
         turnInAll = false,   -- turn in every contract that is complete (and keep The Whole Board held)
         leave     = false,   -- abandon what was taken for a place when the character leaves it

@@ -2,7 +2,7 @@
 ## Title: Ebonkit
 ## Notes: Small utilities for Project Ebonhold, each a module that can be switched off: auto-repair, Call Board contracts, a Toolbelt hotbar, gear and player score, an offering advisor, Soul Ash achievements and a Frostveil Gift tracker.
 ## Author: Imevul
-## Version: 1.12.0
+## Version: 1.13.0
 ## X-License: Apache-2.0
 ## OptionalDeps: ProjectEbonhold, Resonance
 ## SavedVariables: EbonkitDB

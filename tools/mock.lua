@@ -1651,10 +1651,15 @@ do
     eq(sent(), "claim 60"); assert(BOARD.sent[1][3] - t0 <= 0.5, "claimed " .. (BOARD.sent[1][3] - t0) .. " s after the quest log changed")
     eq(BOARD.requests, asked, "the board in hand was enough")
     QUESTLOG = { { "Culling: Wolf", false, 61 } }; Fire("QUEST_LOG_UPDATE"); run(3); eq(#BOARD.sent, 1, "progress alone does nothing")
-    -- in combat nothing is sent; when the fight is over it is
+    -- with "in combat too" off nothing is sent in combat; when the fight is over it is
+    eq(db.combat, true, "in combat too: on at first"); db.combat = false
     QUESTLOG[1][2] = true; local combat = true; local wasBusy = InCombatLockdown; InCombatLockdown = function() return combat end
     Fire("QUEST_LOG_UPDATE"); run(3); eq(#BOARD.sent, 1, "not in combat")
-    combat = false; Fire("PLAYER_REGEN_ENABLED"); run(2); eq(sent(), "claim 60, claim 61", "after the fight"); InCombatLockdown = wasBusy
+    combat = false; Fire("PLAYER_REGEN_ENABLED"); run(2); eq(sent(), "claim 60, claim 61", "after the fight")
+    -- on: a fight changes nothing
+    db.combat = true; combat = true; BOARD.quests = { contract(62, "Purge: Murloc", STATE.ACCEPTED, 3) }; QUESTLOG = { { "Purge: Murloc", false, 62 } }
+    BOARD.sent = {}; push(); run(8); QUESTLOG[1][2] = true; Fire("QUEST_LOG_UPDATE"); run(1); eq(sent(), "claim 62", "claimed in the fight")
+    InCombatLockdown = wasBusy
     db.turnInAll = false; QUESTLOG = {}
 
     -- ── what is for here ─────────────────────────────────────────────────────
@@ -1760,10 +1765,12 @@ do
     -- the Call Board page: a row of two boxes for each contract, written to its settings
     local boxes = {}
     for _, f in ipairs(frames) do if f.parent == EbonkitOptionsCallboard and f.kind == "CheckButton" then boxes[#boxes + 1] = f end end
-    eq(#boxes, 4 + 2 * #ns.BOARD_QUESTS, "chat messages, take and turn in for each contract, then the three for every contract")
-    eq(boxes[#boxes - 2]:GetChecked(), nil, "take what is for here: off"); eq(boxes[#boxes]:GetChecked(), nil, "turn in every contract: off")
-    eq(boxes[#boxes - 1]:GetChecked(), nil, "abandon on leaving: off")
-    boxes[#boxes - 1]:SetChecked(true); boxes[#boxes - 1]:Fire("OnClick"); eq(ns.db.board.leave, true); ns.db.board.leave = false
+    eq(#boxes, 5 + 2 * #ns.BOARD_QUESTS, "chat messages, take and turn in for each contract, then the four for every contract")
+    eq(boxes[#boxes - 3]:GetChecked(), nil, "take what is for here: off"); eq(boxes[#boxes - 1]:GetChecked(), nil, "turn in every contract: off")
+    eq(boxes[#boxes - 2]:GetChecked(), nil, "abandon on leaving: off")
+    boxes[#boxes - 2]:SetChecked(true); boxes[#boxes - 2]:Fire("OnClick"); eq(ns.db.board.leave, true); ns.db.board.leave = false
+    eq(boxes[#boxes]:GetChecked(), 1, "in combat too: on")
+    boxes[#boxes]:SetChecked(false); boxes[#boxes]:Fire("OnClick"); eq(ns.db.board.combat, false); ns.db.board.combat = true
     local q = ns.db.board.quests
     eq(boxes[1]:GetChecked(), ns.db.board.verbose and 1 or nil)
     eq(boxes[2]:GetChecked(), 1, "The Whole Board, take"); eq(boxes[4]:GetChecked(), nil, "Everything, Given Up, take")

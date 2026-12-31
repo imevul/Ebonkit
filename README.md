@@ -36,11 +36,12 @@ Takes and turns in four contracts of the Call Board for you. The options have a 
 - **The Whole Board** (claim other contracts): both on by default.
 - **Everything, Given Up** (prestige), **One More Door** (Dungeon Finder runs), **A Life, Lived Through** (level 80 in one run): off until you tick them.
 
-Three more switches cover every contract, all off until you tick them:
+Four more switches cover every contract; all but the last are off until you tick them:
 
 - **Take what is for here**: takes every contract the board offers for where you are. Outside, that is the zone of the contract's camp; in a dungeon or raid, the contracts that name it, its Torment contracts included when the Torment of the run is high enough. Left alone: a contract that would pay nothing at your level, one you abandoned, a dungeon's contracts while you only stand at its door, and the Torment contracts for "any" dungeon or raid boss.
 - **Abandon them when you leave**: abandons a contract Ebonkit took for a place once you are somewhere else, in another zone or out of the dungeon or raid. Only untouched ones: a contract with progress on an objective, or a complete one, is kept, and so is every contract you took yourself. Nothing is abandoned while you are dead, so releasing your spirit in a dungeon costs nothing. It is taken again when you come back. What was taken for a place is remembered per character, across reloads.
 - **Turn in every contract**: claims every contract as soon as it is complete, whatever the table says. A profession contract hands over its items.
+- **In combat too** (on by default): contracts are taken and turned in during a fight as well. Switched off, everything waits for the end of the fight. Nothing is done while you are dead.
 
 The Whole Board only counts the claims made while it is held. So it goes first: it is turned in the moment it is complete and taken again before the next contract is claimed, also after a claim you made by hand. With "turn in every contract" on, it is taken again even when its own boxes are off.
 

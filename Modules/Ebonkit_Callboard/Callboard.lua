@@ -247,8 +247,10 @@ local function Taken()
     return all[key]
 end
 
+-- Nothing is sent for a dead character, nor in combat when the player wants the fight left alone.
 local function Busy()
-    return UnitIsDeadOrGhost("player") or InCombatLockdown() or UnitAffectingCombat("player")
+    if UnitIsDeadOrGhost("player") then return true end
+    return not ns.db.board.combat and (InCombatLockdown() or UnitAffectingCombat("player")) and true or false
 end
 
 local function What(op)
@@ -366,7 +368,7 @@ Look = function()
     if not board or not AnyOn() then return end
     if Busy() then
         calm = true   -- looked at again when the fight is over
-        Note("board seen in combat or dead: nothing done")
+        Note("board seen while dead, or in combat with that switched off: nothing done")
         return
     end
     if pending then
@@ -669,7 +671,8 @@ function ns.BoardStatus()
     local held = 0
     for _ in pairs(Taken()) do held = held + 1 end
     ns.Print("  take what is for here: " .. where .. " | abandon on leaving: " .. (db.leave and "on" or "off")
-        .. " (" .. held .. " held for a place) | turn in every contract: " .. (db.turnInAll and "on" or "off"))
+        .. " (" .. held .. " held for a place) | turn in every contract: " .. (db.turnInAll and "on" or "off")
+        .. " | in combat too: " .. (db.combat and "on" or "off"))
     ns.Print("  last: " .. (seen.note or "nothing yet") .. (seen.noteAt and (" (" .. Ago(seen.noteAt) .. ")") or ""))
 end
 

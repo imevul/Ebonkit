@@ -58,6 +58,10 @@ page:Check("Turn in every contract", COL[3], -62,
     function() return ns.db.board.turnInAll end,
     function(v) ns.db.board.turnInAll = v end,
     "Claims every contract as soon as it is complete, whatever the table below says. One whose claim costs gold is left to you; a profession contract hands over its items.|n|nThe Whole Board is then turned in and taken again between the other claims, so that each of them counts.")
+page:Check("In combat too", COL[1], -86,
+    function() return ns.db.board.combat end,
+    function(v) ns.db.board.combat = v end,
+    "Takes and turns in contracts during a fight as well: one completed by a kill is claimed at once, and The Whole Board keeps up with the claims of a long pull.|n|nOff: everything waits for the end of the fight. Nothing is ever done while you are dead.")
 
 local below = TOP - 24 - #ns.BOARD_QUESTS * ROW - 4
 page:Rule(below, 16, X_TURN + 70)

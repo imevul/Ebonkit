@@ -271,6 +271,16 @@ function UnitAffectingCombat() return false end
 function UnitIsDeadOrGhost() return false end
 function IsShiftKeyDown() return SHIFT or false end
 function IsControlKeyDown() return CTRL or false end
+function IsAltKeyDown() return ALT or false end
+-- drop-down lists: the menu is built when asked for (DropdownItems), as the game does on a click
+function UIDropDownMenu_SetWidth(f, w) assert(type(f) == "table" and type(w) == "number", "UIDropDownMenu_SetWidth: frame first") end
+function UIDropDownMenu_JustifyText(f, how) assert(type(f) == "table" and type(how) == "string") end
+-- (the game calls the function at once, and again each time the list opens)
+function UIDropDownMenu_Initialize(f, fn) assert(type(f) == "table" and type(fn) == "function"); f.init = fn; MENU = {}; fn(f, 1) end
+function UIDropDownMenu_CreateInfo() return {} end
+function UIDropDownMenu_AddButton(info) assert(type(info.text) == "string" and type(info.func) == "function", "drop-down entry"); MENU[#MENU + 1] = info end
+function UIDropDownMenu_SetText(f, text) assert(type(f) == "table" and type(text) == "string", "UIDropDownMenu_SetText: frame first"); f.text = text end
+function DropdownItems(f) MENU = {}; f.init(f, 1); return MENU end
 function GetBindingKey() return nil end
 function GetCoinTextureString(c) return c .. "c" end
 function GetMoney() return 1000000 end
@@ -463,6 +473,14 @@ if LEAN then
         modules = { Toolbelt = false, Scores = false, Ashes = false, Frostveil = false } }
     ADDONS.disabled.Ebonkit_Advisor = true
 end
+if LEAN then
+    -- ... and had the Frostveil module on, with its update notice off
+    EbonkitDB.modules.Frostveil = true
+    EbonkitDB.frostveil = { updates = false }
+else
+    -- the Frostveil module is off since the event ended: switched on again by the player, to test it
+    EbonkitDB = { frostveilOver = true, modules = { Frostveil = true } }
+end
 local ns = LoadAddon("Ebonkit", (TocFiles(ROOT .. "/Ebonkit/Ebonkit.toc")))
 Fire("ADDON_LOADED", "Ebonkit"); Fire("ADDON_LOADED", "Resonance")
 Fire("PLAYER_LOGIN")
@@ -485,7 +503,29 @@ if LEAN then
     assert(not ns.Frostveil and not ns.Score and not ns.BAR_FEATURES and not EbonkitBar, "code of a module that is off was run")
     eq(ns.ModuleState(ns.moduleByKey.Repair), "on"); eq(ns.ModuleState(ns.moduleByKey.Ashes), "off")
     eq(ns.ModuleState(ns.moduleByKey.Advisor), "disabled")
-    assert(chat[#chat]:find("Advisor module is switched off in the game's AddOns list", 1, true), chat[#chat])
+    assert(chat[#chat - 1]:find("Advisor module is switched off in the game's AddOns list", 1, true), chat[#chat - 1])
+    -- the Frostveil event is over: the module that was on is switched off, once, and said so
+    assert(chat[#chat]:find("Frostveil event is over", 1, true), chat[#chat])
+    eq(ns.db.modules.Frostveil, false); eq(ns.db.frostveilOver, true); eq(ns.defaults.modules.Frostveil, false, "off for a new account"); eq(ns.defaults.modules.Repair, true)
+    -- the update notice was that module's: its switch is carried over, and the core does it without the module
+    eq(ns.db.updates, false, "the notice was off"); eq(ns.db.frostveil.updates, nil)
+    UNITS.player = UNITS.player or { name = "Myself", player = true }
+    local function channel(text, sender) Fire("CHAT_MSG_CHANNEL", text, sender, "", "5. EbonkitFrostveil", "", "", 0, 5, "EbonkitFrostveil") end
+    for i = 1, 60 do Tick(0.5) end
+    eq(GetChannelName("EbonkitFrostveil"), 0, "joined with the notice off"); eq(#SAID, 0)
+    local lines = #chat
+    channel("EKF1:Q~999~99.1.0", "Early"); eq(#chat, lines, "a notice while it is off")
+    SlashCmdList.EBONKIT("updates"); eq(ns.db.updates, true); eq(GetChannelName("EbonkitFrostveil"), 5, "not joined")
+    for i = 1, 12 do Tick(0.5) end
+    eq(#SAID, 1); eq(SAID[1], "EKF1:Q~99999~" .. ns.VERSION, "the version, as a question nobody answers")
+    assert(FILTERS.CHAT_MSG_CHANNEL(nil, "CHAT_MSG_CHANNEL", "x", "y", "", "", "", "", 0, 5, "EbonkitFrostveil") == true, "channel lines shown in chat")
+    assert(not FILTERS.CHAT_MSG_CHANNEL(nil, "CHAT_MSG_CHANNEL", "x", "y", "", "", "", "", 0, 1, "General"), "another channel hidden")
+    lines = #chat
+    channel("[Torment II] EKF1:Q~99999~" .. ns.VERSION, "Peer"); channel("EKF1:Q~999~99.0.0<script>", "Joker"); channel("EKF1:Q~99999~99.1.0", "Myself"); eq(#chat, lines, "a notice for the same version, a made up one or my own line")
+    channel("[Torment II] EKF1:Q~99999~99.1.0", "Early"); eq(#chat, lines + 1, "no update notice"); assert(chat[#chat]:find("99.1.0", 1, true), chat[#chat])
+    channel("EKF1:Q~99999~99.2.0", "Earlier"); eq(#chat, lines + 1, "told twice")
+    for i = 1, 3600 do Tick(0.5) end; eq(#SAID, 2, "told again after half an hour")
+    SlashCmdList.EBONKIT("updates"); eq(GetChannelName("EbonkitFrostveil"), 0, "channel not left"); SlashCmdList.EBONKIT("updates")
     -- the settings of 1.8, carried over
     local q = ns.db.board.quests
     eq(q.whole.take, true); eq(q.whole.turnIn, false, "turn-in was off"); eq(q.door.take, false); eq(q.life.turnIn, false)
@@ -524,6 +564,11 @@ for _, m in ipairs(ns.MODULES) do eq(ns.ModuleState(m), "on", m.key) end
 assert(not ns.ModulesChanged())
 assert(ns.db.frostveil.channel == true, "the realm-wide channel is on by default")
 ns.db.frostveil.channel = false   -- off for the tests below, until the channel's own
+-- the update notice: with the Frostveil module not sharing, the core sits in the channel; off for the tests below as well
+eq(ns.db.updates, true, "the update notice is on by default")
+for i = 1, 60 do Tick(0.5) end
+eq(GetChannelName("EbonkitFrostveil"), 5, "the core did not join for the update notice"); eq(SAID[1], "EKF1:Q~99999~" .. ns.VERSION)
+ns.db.updates = false; Ebonkit.Apply(); eq(GetChannelName("EbonkitFrostveil"), 0, "channel not left"); SAID = {}
 Fire("PLAYER_ENTERING_WORLD")
 assert(ns.db and ns.db.score and ns.db.ashes and ns.db.offering, "defaults not applied")
 
@@ -1101,9 +1146,14 @@ do
     -- the update notice: once, and only for a newer version that reads as one
     assert(F.Newer("1.10.0", "1.9.2") and F.Newer("2.0", "1.99.9") and not F.Newer("1.5.1", "1.5.1") and not F.Newer("1.5", "1.5.1"), "Newer")
     local lines = #chat
+    ns.db.updates = true
     channel("EKF1:Q~999~0.9.0", "Oldtimer"); channel("EKF1:Q~999~99.0.0<script>", "Joker"); eq(#chat, lines, "a notice for an older or a made up version")
     channel("EKF1:Q~999~99.1.0", "Early"); eq(#chat, lines + 1, "no update notice"); assert(chat[#chat]:find("newer Ebonkit is out", 1, true) and chat[#chat]:find("99.1.0", 1, true), chat[#chat])
     channel("EKF1:Q~999~99.2.0", "Earlier"); Fire("CHAT_MSG_ADDON", "EbonkitFV1", "E~0~99.3.0", "PARTY", "Mate"); eq(#chat, lines + 1, "told twice")
+    -- with the notice on and the module sharing, the module asks and the core keeps quiet; the channel is the core's to leave
+    SAID = {}; for i = 1, 40 do Tick(0.5) end; for _, line in ipairs(SAID) do assert(not line:find("Q~99999", 1, true), "the core told its version beside the module") end
+    db.channel = false; Ebonkit.Apply(); eq(GetChannelName("EbonkitFrostveil"), 5, "left although the update notice needs it")
+    db.channel = true; ns.db.updates = false; Ebonkit.Apply(); eq(GetChannelName("EbonkitFrostveil"), 5, "left although the module shares")
     channel("gibberish of another tongue", "Stranger"); SlashCmdList.EBONKIT("frostveil status")
     -- present spots: told by others with a count, opened here, shared
     do
@@ -1513,9 +1563,50 @@ do
     -- minimap button
     local mini = assert(EbonkitMinimapButton, "no minimap button"); assert(mini:IsShown())
     mini:Fire("OnEnter"); show(GameTooltip, "minimap tooltip")
-    mini:Fire("OnClick", "LeftButton"); assert(not win:IsShown(), "click does not toggle the tracker"); mini:Fire("OnClick", "LeftButton"); assert(win:IsShown())
-    mini:Fire("OnClick", "RightButton")
+    -- what a click does is the player's choice: the defaults, then the tracker on a click of its own
+    local clicks = ns.db.minimap.clicks
+    eq(clicks.left, "ashes"); eq(clicks.shift, "offering"); eq(clicks.right, "options"); eq(clicks.middle, "none")
+    local ash = EbonkitAshFrame:IsShown()
+    mini:Fire("OnClick", "LeftButton"); eq(EbonkitAshFrame:IsShown(), not ash, "click: the Soul Ash achievements"); mini:Fire("OnClick", "LeftButton")
+    local advisor = ns.db.offering.enabled
+    SHIFT = true; mini:Fire("OnClick", "LeftButton"); eq(ns.db.offering.enabled, not advisor, "shift-click: the offering advisor"); mini:Fire("OnClick", "LeftButton"); SHIFT = nil
+    OPENED = nil; mini:Fire("OnClick", "RightButton"); eq(OPENED, EbonkitOptionsPanel, "right-click: the options")
+    SHIFT = true; OPENED = nil; mini:Fire("OnClick", "RightButton"); eq(OPENED, EbonkitOptionsPanel, "shift counts with the left button only"); SHIFT = nil
+    assert(win:IsShown()); mini:Fire("OnClick", "MiddleButton"); CTRL = true; mini:Fire("OnClick", "LeftButton"); CTRL = nil; ALT = true; mini:Fire("OnClick", "LeftButton"); ALT = nil
+    assert(win:IsShown(), "a click set to nothing did something")
+    clicks.middle, clicks.ctrl, clicks.alt = "frostveil", "frostveil", "bank"
+    mini:Fire("OnClick", "MiddleButton"); assert(not win:IsShown(), "middle-click does not toggle the tracker")
+    CTRL = true; mini:Fire("OnClick", "LeftButton"); CTRL = nil; assert(win:IsShown(), "ctrl-click does not toggle the tracker")
+    ALT = true; mini:Fire("OnClick", "LeftButton"); ALT = nil
+    mini:Fire("OnEnter"); show(GameTooltip, "minimap tooltip, six clicks set")
+    eq(GameTooltip:NumLines(), 8, "a line for each click that does something")
+    -- the Call Board's contracts for here, switched by a click: abandoning follows taking, and the tooltip says which
+    clicks.middle = "here"; ns.db.board.here, ns.db.board.leave = false, true
+    local function line(n) return (GameTooltip.lines[n]:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+    mini:Fire("OnEnter"); eq(line(7), "Middle-click  ....  Contracts for here on or off: off")
+    mini:Fire("OnClick", "MiddleButton"); eq(ns.db.board.here, true); eq(ns.db.board.leave, true, "abandoning follows taking"); assert(chat[#chat]:find("taken there, and abandoned", 1, true), chat[#chat])
+    mini:Fire("OnEnter"); eq(line(7), "Middle-click  ....  Contracts for here on or off: on"); eq(line(3), "Shift-click  ....  Offering advisor on or off: " .. (ns.db.offering.enabled and "on" or "off"))
+    mini:Fire("OnClick", "MiddleButton"); eq(ns.db.board.here, false); eq(ns.db.board.leave, false)
+    -- an action this version does not know (a setting of a later one) is the default's
+    clicks.left = "teleport"; eq(ns.MinimapAction("left").key, "ashes"); clicks.middle = "none"; eq(ns.MinimapAction("middle").run, nil)
+    clicks.left, clicks.ctrl, clicks.alt = "ashes", "none", "none"
+    mini:Fire("OnEnter"); eq(GameTooltip:NumLines(), 5, "clicks set to nothing are not listed")
     mini:Fire("OnDragStart"); mini:Fire("OnUpdate", 0.1); mini:Fire("OnDragStop"); near(ns.db.minimap.angle, 0, "dragged to the east")
+    -- the outline it moves along: a circle, a square, or what the minimap's addon says (a minimap 100 wide: 60 to the button)
+    local function at(angle, shape) local x, y = ns.Minimap.Offset(angle, shape, 60, 60); return math.floor(x + 0.5) .. "," .. math.floor(y + 0.5) end
+    eq(at(0, "ROUND"), "60,0"); eq(at(45, "ROUND"), "42,42"); eq(at(215, "ROUND"), "-49,-34")
+    eq(at(0, "SQUARE"), "60,0"); eq(at(45, "SQUARE"), "60,60", "the corner of a square"); eq(at(135, "SQUARE"), "-60,60"); eq(at(215, "SQUARE"), "-60,-42"); eq(at(270, "SQUARE"), "0,-60")
+    eq(at(45, "CORNER-TOPRIGHT"), "42,42", "the one round corner"); eq(at(135, "CORNER-TOPRIGHT"), "-60,60")
+    eq(at(135, "SIDE-LEFT"), "-42,42"); eq(at(225, "SIDE-LEFT"), "-42,-42"); eq(at(45, "SIDE-LEFT"), "60,60")
+    eq(at(315, "TRICORNER-TOPLEFT"), "60,-60", "the one square corner"); eq(at(45, "TRICORNER-TOPLEFT"), "42,42")
+    eq(ns.MinimapShape(), "ROUND", "no addon says a shape")
+    GetMinimapShape = function() return "SQUARE" end; eq(ns.MinimapShape(), "SQUARE", "what the minimap's addon says")
+    ns.db.minimap.shape = "round"; eq(ns.MinimapShape(), "ROUND", "the setting wins")
+    GetMinimapShape = function() return "HEXAGON" end; ns.db.minimap.shape = "auto"; eq(ns.MinimapShape(), "ROUND", "a shape nobody knows")
+    GetMinimapShape = nil; ns.db.minimap.shape = "square"; eq(ns.MinimapShape(), "SQUARE")
+    ns.db.minimap.angle = 45; mini.points = {}; Ebonkit.Apply(); eq(#mini.points, 1, "not placed again after a setting changed")
+    mini.points = {}; Minimap:Fire("OnSizeChanged"); eq(#mini.points, 1, "not placed again after the minimap was resized")
+    ns.db.minimap.shape = "auto"
     SlashCmdList.EBONKIT("minimap"); assert(not mini:IsShown()); SlashCmdList.EBONKIT("minimap"); assert(mini:IsShown())
     Ebonkit.ToggleFrostveil(); assert(not win:IsShown())
     sys("Frostveil Present opened: 1 Frostflake.")   -- with the window closed
@@ -1785,6 +1876,23 @@ do
     repair:SetChecked(true); repair:Fire("OnClick"); eq(ns.db.modules.Repair, true); assert(not ns.ModulesChanged())
     SlashCmdList.EBONKIT("modules"); eq(OPENED, EbonkitOptionsModules); eq(EbonkitOptionsRepair.hidden, false, "unfolded")
     SlashCmdList.EBONKIT("nonsense"); eq(OPENED, EbonkitOptionsPanel, "anything else opens the first page")
+end
+do
+    -- the first page: a drop-down for the minimap's shape and one for each click
+    local drops = {}
+    for _, f in ipairs(frames) do if f.parent == EbonkitOptionsPanel and f.init then drops[#drops + 1] = f end end
+    eq(#drops, 1 + #ns.MINIMAP_CLICKS, "drop-downs of the first page")
+    eq(drops[1].text, "Automatic"); eq(drops[2].text, "Soul Ash achievements", "click"); eq(drops[3].text, "Offering advisor on or off", "shift-click"); eq(drops[4].text, "Options", "right-click"); eq(drops[5].text, "Nothing")
+    local items = DropdownItems(drops[1]); eq(#items, 3); eq(items[1].checked, true); eq(items[3].text, "Square"); eq(items[3].checked, false)
+    items[3].func(); eq(ns.db.minimap.shape, "square"); eq(drops[1].text, "Square"); eq(DropdownItems(drops[1])[3].checked, true)
+    items[1].func(); eq(ns.db.minimap.shape, "auto")
+    items = DropdownItems(drops[2]); eq(#items, #ns.MINIMAP_ACTIONS); eq(items[1].text, "Nothing"); eq(items[#items].text, "Frostveil Gifts")
+    local seen = {}
+    for i, item in ipairs(items) do assert(not seen[item.text], "two entries called " .. item.text); seen[item.text] = true; eq(item.checked, ns.MINIMAP_ACTIONS[i].key == "ashes", item.text) end
+    assert(seen["Bank"] and seen["Hero's Call Board"] and seen["Scavenger's Eye"], "the Toolbelt's features")
+    items[#items].func(); eq(ns.db.minimap.clicks.left, "frostveil"); eq(drops[2].text, "Frostveil Gifts"); eq(ns.db.minimap.clicks.shift, "offering", "another click changed")
+    items[3].func(); eq(ns.db.minimap.clicks.left, "ashes")
+    items = DropdownItems(drops[7]); items[2].func(); eq(ns.db.minimap.clicks.middle, "options"); items[1].func(); eq(ns.db.minimap.clicks.middle, "none")
 end
 local clicked = 0
 for _, f in ipairs(frames) do

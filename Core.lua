@@ -26,9 +26,10 @@ ns.MODULES = {
     { key = "Advisor", title = "Advisor", commands = { "offering", "alts" },
       text = "A small panel: what an offering would bank now and what a death would cost. What every character has not banked, and a warning before a prestige clears it." },
     { key = "Ashes", title = "Soul Ashes", commands = { "ashes", "ash" },
-      text = "The achievements that raise your Soul Ash multiplier: /ebonkit ashes, or shift-click the minimap button." },
-    { key = "Frostveil", title = "Frostveil Gifts", commands = { "frostveil", "gifts", "share", "finder", "updates", "arrow", "pins", "toast" },
-      text = "The Frostveil Gift and Present tracker: its window, sharing, the arrow, the map pins and the notices." },
+      text = "The achievements that raise your Soul Ash multiplier: /ebonkit ashes, or the minimap button." },
+    -- off = true: not loaded unless asked for. Frostveil ran from 24 December 2026, 18:00, to 2 January 2027, 00:00 (CET).
+    { key = "Frostveil", title = "Frostveil Gifts", off = true, commands = { "frostveil", "gifts", "share", "finder", "arrow", "pins", "toast" },
+      text = "The Frostveil event is over (24 December to 2 January), so this is off. Switched on, it shows what you found: the tracker, sharing, the arrow, the map pins and the notices." },
 }
 ns.moduleByKey = {}
 for _, m in ipairs(ns.MODULES) do
@@ -79,7 +80,6 @@ ns.defaults = {
     },
     frostveil = {
         finder   = true,     -- listen to the finds of the addon Frostveil Finder (its chat channel "Frostveil2")
-        updates  = true,     -- say so when another player has a newer Ebonkit
         arrow    = true,     -- an arrow to the nearest gift not taken
         pins     = true,     -- pins on the world map for what is not opened yet
         toast    = true,     -- a notice on screen for a find in the zone the character is in
@@ -93,9 +93,19 @@ ns.defaults = {
                              -- from Frostveil Finder also finder = true, by = { names }: shown from two names on
         presents = {},       -- [zone .. "\031" .. subzone] = { z, s, n, t, r = { [reward] = quantity }, ... }
     },
+    updates = true,          -- say so when another player has a newer Ebonkit
     minimap = {
         show  = true,
         angle = 215,         -- degrees around the minimap
+        shape = "auto",      -- auto (what the minimap's addon says) | round | square
+        clicks = {           -- [key of ns.MINIMAP_CLICKS] = key of ns.MINIMAP_ACTIONS
+            left   = "ashes",
+            shift  = "offering",
+            right  = "options",
+            ctrl   = "none",
+            alt    = "none",
+            middle = "none",
+        },
     },
     ashes = {
         sort   = "closest",  -- closest | biggest | category
@@ -114,7 +124,7 @@ ns.defaults = {
     },
 }
 
-for _, m in ipairs(ns.MODULES) do ns.defaults.modules[m.key] = true end
+for _, m in ipairs(ns.MODULES) do ns.defaults.modules[m.key] = not m.off end
 
 -- The Call Board contracts the Callboard module can take and turn in, by the title the board shows.
 ns.BOARD_QUESTS = {
@@ -133,6 +143,20 @@ local function Migrate(db)
             board.quests = { whole = { take = board.take and true or false, turnIn = board.turnIn and true or false } }
         end
         board.turnIn, board.take, board.questName = nil, nil, nil
+    end
+    -- up to 1.13 the update notice was the Frostveil module's
+    local frostveil = db.frostveil
+    if type(frostveil) == "table" and frostveil.updates ~= nil then
+        if db.updates == nil then db.updates = frostveil.updates and true or false end
+        frostveil.updates = nil
+    end
+    -- 1.14: the Frostveil event is over. Its module is switched off once, and stays the player's to switch on.
+    if not db.frostveilOver then
+        db.frostveilOver = true
+        if type(db.modules) == "table" and db.modules.Frostveil == true then
+            db.modules.Frostveil = false
+            ns.frostveilRetired = true   -- said at login
+        end
     end
 end
 
@@ -331,6 +355,9 @@ loader:SetScript("OnEvent", function(self, event, name)
         end
         ns.Apply()
         ReportModules()
+        if ns.frostveilRetired then
+            ns.Print("the Frostveil event is over: the Frostveil Gifts module is now switched off. What you found is kept, and /ebonkit modules switches it on again.")
+        end
         if not ProjectEbonhold then
             ns.Print("the Project Ebonhold interface was not found: only merchant repair and the gear score work.")
         end
@@ -376,7 +403,7 @@ function ns.Help(text)
 end
 
 ns.Command("help", function()
-    ns.Print("/ebonkit (or /ek) - the options | modules - switch modules on and off | minimap - show or hide the minimap button")
+    ns.Print("/ebonkit (or /ek) - the options | modules - switch modules on and off | minimap - show or hide the minimap button | updates - the notice of a newer Ebonkit on or off")
     for _, line in ipairs(help) do ns.Print("  " .. line) end
 end)
 

@@ -18,7 +18,7 @@ Each feature is a module, an addon of its own that Ebonkit loads at login:
 | Scores | `Ebonkit_Scores` | gear score, player score, Torment estimate, the Torment of other players |
 | Advisor | `Ebonkit_Advisor` | the offering advisor, every character's unbanked Soul Ashes and Shards, the prestige warning |
 | Soul Ashes | `Ebonkit_Ashes` | the Soul Ash achievement list |
-| Frostveil Gifts | `Ebonkit_Frostveil` | the Frostveil tracker, arrow, pins and notices |
+| Frostveil Gifts | `Ebonkit_Frostveil` | the Frostveil tracker, arrow, pins and notices; off since the event ended |
 
 The options (`/ebonkit`, under Interface > AddOns) have a page for each module with settings, and a last page, **Modules** (`/ebonkit modules`), with a switch for each and a button that reloads the interface. A module that is switched off is not loaded at all: its code does not run, its page and its commands are gone, and a key bound to it says the module is off. The switches are kept for the account and take effect at the next reload.
 
@@ -81,6 +81,8 @@ For somebody else only the gear can be read (by inspecting), not the echoes. Wha
 
 ## Frostveil Gifts
 
+**The Frostveil event is over**: it ran from 24 December 2026, 18:00, to 2 January 2027, 00:00 (CET). Since version 1.14 this module is off for a new account, and it was switched off once for an account that had it on (a chat line says so). What you found is kept: switch the module on again on the Modules page (`/ebonkit modules`) to look at it. The rest of this section describes it as it was during the event.
+
 During the Frostveil event the server says in chat when you open a Frostveil Gift ("Gifts found: 14 / 605") or a Frostveil Present. Ebonkit writes down where you stood each time, and `/ebonkit frostveil` (the minimap button, or a key under Key Bindings) opens a window with those places by zone: each gift with its subzone, map coordinates and time, and the places presents were opened at with what came out of them. The header has the server's count of gifts found, the presents opened and the Frostveil Fortune bonus. The window stays open until you close it (its close button, the minimap button or the command): Escape and a change of zone leave it, and it opens again after a reload or login.
 
 Neither the client nor the server says where the remaining gifts are. The only way to know of one is another player: Ebonkit users can pass their gift places to each other, and a place you were given that is not near one of your own gifts shows as **not taken**. The buttons All / Taken / Not taken filter the list. Opening a gift you were told of moves it to the taken ones; right-click a place to forget it.
@@ -112,10 +114,6 @@ One player's word is not enough for these places, because that addon's players a
 
 Ebonkit hears what is said while you are online. The lists that two Frostveil Finders exchange in whispers at login, and the places that come with its download, are not read.
 
-### Update notice
-
-An addon cannot reach a website, so Ebonkit learns of updates from other players: its version rides on messages it sends anyway (the channel question and the end of a shared list). When somebody has a newer one you get a single chat line per session. `/ebonkit updates` switches it off.
-
 ### The arrow
 
 An arrow floats on screen and points to the nearest gift you have not taken, with its name and distance. It follows the camera: up means straight ahead of the camera, left means to its left, whatever the tilt and wherever the arrow sits on screen. It turns green once the gift is in view, and a gift in view also gets a small marker on the spot. Within 20 yards it says "about here". It appears only when such a gift is known on the continent you are on (inside an instance: in that instance). Drag it to move it, right-click it to pass over a gift until your next login. `/ebonkit arrow` or the options switch it off, `/ebonkit arrow reset` puts it back in place. It needs the position and screen functions of the Project Ebonhold client; without the screen one it turns with your character instead.
@@ -136,7 +134,15 @@ The tracker window, the notice and the pins are flat: a dark panel with a thin b
 
 ## Minimap button
 
-Click: the Frostveil tracker. Shift-click: the Soul Ash achievements. Right-click: the options. Drag it around the minimap. `/ebonkit minimap` or the options hide it.
+What each click on it does is chosen on the first page of the options, from a list for each of six clicks: click, Shift-click, Right-click, Ctrl-click, Alt-click and Middle-click (Shift, Ctrl and Alt count with the left button). At first a click opens the Soul Ash achievements, a Shift-click shows or hides the offering advisor and a Right-click opens the options. A click can also open one of the Toolbelt's features (bank, mailbox, auction house, Call Board...), show or hide the Toolbelt hotbar, switch the Call Board's contracts for where you are on or off (taking them and abandoning them on leaving, together), print the unbanked ashes of every character or the score report, open the Frostveil tracker, or do nothing. Something of a module that is switched off only says so; the button's tooltip lists what is set, and for a click that switches something whether it is on or off.
+
+Drag it around the minimap. It moves along the minimap's outline: a circle, or a square when the minimap is one. **Minimap shape** in the options is Automatic at first, which asks the addon that shapes the minimap (ElvUI and most others answer through `GetMinimapShape`, also for a minimap that is round in some corners only); set it to Square or Round when that guess is wrong. `/ebonkit minimap` or the options hide the button.
+
+## Update notice
+
+An addon cannot reach a website, so Ebonkit learns of updates from other players: every Ebonkit joins a chat channel, hidden from the chat windows, and says its version there a few seconds after login and every half hour. When somebody has a newer one you get a single chat line per session. `/ebonkit updates` or the options switch it off, and Ebonkit then stays out of the channel.
+
+The channel and the line are the ones the Frostveil module shared its finds with ("EbonkitFrostveil", a question with a version at its end), so versions up to 1.13 still hear of a newer one. While that module is on and shares with everyone, it says the version with its own questions.
 
 ## Soul Ash achievements
 

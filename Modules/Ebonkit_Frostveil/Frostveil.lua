@@ -1,5 +1,8 @@
 -- Ebonkit: Frostveil Gifts and Presents.
 --
+-- The event ran from 24 December 2026, 18:00, to 2 January 2027, 00:00 (CET). Since it ended the
+-- module is off unless the player switches it on (Core.lua), to look at what was found.
+--
 -- The server says in chat when a Frostveil Gift or Present is opened:
 --   "Frostveil Gift opened. Gifts found: 14 / 605."
 --   "Frostveil Present opened: 1 Frostflake."
@@ -479,30 +482,12 @@ local function Count(side, key)
     stats[side][key] = (stats[side][key] or 0) + 1
 end
 
--- The update notice. An addon cannot ask a website, so the version rides on two messages that
--- are sent anyway ("Q~count~version" on the channel, "E~count~version" at the end of a list):
--- whoever hears a newer one than their own is told so, once per session.
-local VERSION = GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version") or "0"
-local noticed = false
-
--- true when version a is newer than b ("1.10.0" is newer than "1.9.2")
-function M.Newer(a, b)
-    local x, y = {}, {}
-    for n in tostring(a):gmatch("%d+") do x[#x + 1] = tonumber(n) end
-    for n in tostring(b):gmatch("%d+") do y[#y + 1] = tonumber(n) end
-    for i = 1, math.max(#x, #y) do
-        local p, q = x[i] or 0, y[i] or 0
-        if p ~= q then return p > q end
-    end
-    return false
-end
-
-local function SeenVersion(theirs)
-    if noticed or not theirs or not theirs:find("^%d+%.%d+[%.%d]*$") or #theirs > 12 then return end
-    if DB().updates == false or not M.Newer(theirs, VERSION) then return end
-    noticed = true
-    ns.Print("a newer Ebonkit is out: |cffffd100" .. theirs .. "|r (you have " .. VERSION .. "). Get it at |cff66bbffgithub.com/imevul/Ebonkit|r")
-end
+-- The update notice is the core's (Updates.lua): the version rides on two messages of this module
+-- ("Q~count~version" on the channel, "E~count~version" at the end of a list), and what comes in
+-- with them is passed on to it.
+local VERSION = ns.VERSION
+local SeenVersion = ns.SeenVersion
+M.Newer = ns.Newer
 
 -- A whisper to somebody who cannot get it (logged off, or of the other faction) makes the game
 -- say "No player named 'X' is currently playing." once per message. The first such line for a
@@ -1292,8 +1277,8 @@ local function EnsureChannel()
             asking = true
             ns.After(5, Ask)
         end
-    elseif ChannelId() then
-        LeaveChannelByName(CHANNEL)
+    elseif ChannelId() and not ns.db.updates then
+        LeaveChannelByName(CHANNEL)   -- with the update notice on, the core sits in it
     end
     -- The other addon's channel: joined to listen, and left only if Ebonkit joined it. With
     -- that addon running in this client the channels are its own business: it joins the new one
@@ -1986,10 +1971,5 @@ ns.Command("finder clear", function()
     ns.Print("forgot " .. M.ClearFinder() .. " place(s) that came from Frostveil Finder.")
     ns.Changed()
 end)
-ns.Command("updates", function()
-    ns.db.frostveil.updates = not ns.db.frostveil.updates
-    ns.Print("the notice of a newer Ebonkit is " .. (ns.db.frostveil.updates and "on." or "off."))
-    ns.Changed()
-end)
 ns.Help("frostveil - Frostveil Gifts and Presents, taken and not (frostveil status: what the sharing did) | share <name> - send your gift places to a player | frostveil unignore - let discarded places be told again")
-ns.Help("finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told) | updates - the notice of a newer Ebonkit on or off")
+ns.Help("finder - listen to the addon Frostveil Finder on or off (finder clear: forget what it told)")

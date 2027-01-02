@@ -179,6 +179,40 @@ function Page:Slider(label, x, y, min, max, step, get, set, format, tip)
     return O.Control(s)
 end
 
+-- A drop-down list under its label. items: { { key, label }... }; get() -> key, set(key).
+function Page:Dropdown(label, x, y, width, items, get, set, tip)
+    local title = self:Label(label, x + 4, y, "GameFontNormalSmall")
+    local d = CreateFrame("Frame", NextName(), self.frame, "UIDropDownMenuTemplate")
+    d:SetPoint("TOPLEFT", x - 12, y - 12)   -- the template starts 16 pixels left of what it draws
+    UIDropDownMenu_SetWidth(d, width)
+    UIDropDownMenu_JustifyText(d, "LEFT")
+    UIDropDownMenu_Initialize(d, function()
+        -- the game runs this once right here, while the file loads and no setting is read yet
+        if not ns.db then return end
+        for _, item in ipairs(items) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = item.label
+            info.checked = (get() == item.key)
+            info.func = function()
+                set(item.key)
+                O.Changed()
+            end
+            UIDropDownMenu_AddButton(info)
+        end
+    end)
+    function d:Sync()
+        local text = ""
+        for _, item in ipairs(items) do
+            if item.key == get() then text = item.label end
+        end
+        UIDropDownMenu_SetText(self, text)
+    end
+    d.title = title
+    d:EnableMouse(true)   -- for the tooltip: the template only listens on its arrow
+    O.Tooltip(d, label, tip)
+    return O.Control(d)
+end
+
 function Page:Button(label, x, y, width, onClick)
     local b = CreateFrame("Button", NextName(), self.frame, "UIPanelButtonTemplate")
     b:SetSize(width, 22)
@@ -208,21 +242,32 @@ version:SetPoint("BOTTOMLEFT", root.title, "BOTTOMRIGHT", 8, 1)
 version:SetText("version " .. tostring(ns.VERSION))
 
 root:Header("Minimap button", -62)
-root:Check("Show the button", COL[1], -80,
+root:Check("Show the button", COL[1], -88,
     function() return ns.db.minimap.show end,
     function(v) ns.db.minimap.show = v end,
-    "A button on the minimap. Click: the Frostveil tracker. Shift-click: the Soul Ash achievements. Right-click: these options. Drag it to move it around the minimap.")
+    "A button on the minimap. What a click on it does is chosen below. Drag it to move it around the minimap.")
+root:Dropdown("Minimap shape", COL[2], -80, 150,
+    { { key = "auto", label = "Automatic" }, { key = "round", label = "Round" }, { key = "square", label = "Square" } },
+    function() return ns.db.minimap.shape end,
+    function(v) ns.db.minimap.shape = v end,
+    "The outline the button moves along. Automatic asks the addon that shapes the minimap (ElvUI and most others say so); choose Square when yours is square and the button still runs in a circle.")
+-- what each click does: two rows of three
+for i, click in ipairs(ns.MINIMAP_CLICKS) do
+    root:Dropdown(click.label, COL[(i - 1) % 3 + 1], -134 - math.floor((i - 1) / 3) * 52, 150,
+        ns.MINIMAP_ACTIONS,
+        function() return ns.MinimapAction(click.key).key end,
+        function(v) ns.db.minimap.clicks[click.key] = v end,
+        "What this click on the minimap button does. Shift, Ctrl and Alt count with the left button. Something of a module that is switched off only says so.")
+end
 
--- The notice is the Frostveil module's doing: the version rides on the messages its sharing sends anyway.
-root:Header("Updates", -124)
-root:Check("Notice of a newer Ebonkit", COL[1], -142,
-    function() return ns.db.frostveil.updates end,
-    function(v) ns.db.frostveil.updates = v end,
-    "Says so in chat, once a session, when another player with Ebonkit has a newer version than yours. An addon cannot ask a website: the version travels with the Frostveil Gifts module's sharing, so this needs that module switched on.",
-    function() return ns.ModuleLoaded("Frostveil") end)
+root:Header("Updates", -250)
+root:Check("Notice of a newer Ebonkit", COL[1], -268,
+    function() return ns.db.updates end,
+    function(v) ns.db.updates = v end,
+    "Says so in chat, once a session, when another player with Ebonkit has a newer version than yours. An addon cannot ask a website: each Ebonkit tells its version in a chat channel all of them join, hidden from your chat windows. Unticked, Ebonkit stays out of that channel.")
 
-root:Header("Settings", -186)
-root:Note("Each feature is a module with a page of its own, listed under Ebonkit on the left (click the + next to Ebonkit when they are folded away). The last page, Modules, switches whole modules on and off: one that is off is not loaded at all and has no page.", -206)
+root:Header("Settings", -312)
+root:Note("Each feature is a module with a page of its own, listed under Ebonkit on the left (click the + next to Ebonkit when they are folded away). The last page, Modules, switches whole modules on and off: one that is off is not loaded at all and has no page.", -332)
 
 -- ── The Modules page ─────────────────────────────────────────────────────────
 local STATE_TEXT = {
